@@ -172,6 +172,7 @@ import cpp "station_jobs.h"
     @State sheet: AccountSheet = .closed
     @State restoring: station::Job = lab::restore_session()
     @State probe: station::Job
+    @State recheck_service: Bool = false
     @State service_online: Bool = false
     @State service_detail: String = ""
     @State signout: station::Job
@@ -208,10 +209,15 @@ import cpp "station_jobs.h"
                     data.announce(reply.message.empty() ? "退出失败，请重试" : reply.message);
                 }
             } else if (probe.ready()) {
-                const auto reply = probe.result();
-                service_online = reply.service_online.value_or(false);
-                service_detail = reply.message;
-                probe = station::Job{};
+                if (recheck_service) {
+                    recheck_service = false;
+                    probe = station::test_connection();
+                } else {
+                    const auto reply = probe.result();
+                    service_online = reply.service_online.value_or(false);
+                    service_detail = reply.message;
+                    probe = station::Job{};
+                }
             }
             ++tick;
         })
@@ -376,7 +382,12 @@ import cpp "station_jobs.h"
                                           checking: probe.active(), online: service_online, service_detail: service_detail,
                                           sheet: sheet, softness: blur, on_presented: { (v) => presented = v; },
                                           on_sheet_change: { (mode) => sheet = mode; },
-                                          on_check_service: { if (!probe.active()) probe = station::test_connection(); },
+                                          on_check_service: {
+                                              service_online = false;
+                                              service_detail.clear();
+                                              if (probe.active()) recheck_service = true;
+                                              else probe = station::test_connection();
+                                          },
                                           on_authenticated: { (name) =>
                                               account = name;
                                               mode.begin(); expired_notice=false; data=io.begin(account,window); daylight=light_home(data.prefs.theme); lab::begin_art();

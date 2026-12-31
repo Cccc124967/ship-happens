@@ -34,6 +34,7 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+#include "server_config.h"
 #include "transfer_checkpoint.h"
 #include "upload_path.h"
 #include "upload_history.h"
@@ -45,11 +46,9 @@ namespace {
 
 using nlohmann::json;
 
-constexpr const char* kDefaultBaseUrl = SHIP_SERVER_URL;
-
 std::mutex g_mu;
 http::Client g_http;
-std::string g_base = kDefaultBaseUrl;
+std::string g_base = station::server_config::load();
 std::string g_token;
 std::string g_user;
 std::string g_last_error;
@@ -69,16 +68,6 @@ FileEntry find_legacy_row(const std::string& row) {
         if (row_label(file) == row) return file;
     }
     return {};
-}
-
-std::string trim_trailing_slashes(std::string url) {
-    while (!url.empty() && url.back() == '/') url.pop_back();
-    return url;
-}
-
-std::string with_scheme(const std::string& url) {
-    if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) return url;
-    return "https://" + url;
 }
 
 std::string error_message(const std::string& body) {
@@ -134,13 +123,12 @@ http::Response call_locked(const std::string& method, const std::string& path, c
     if (!g_token.empty()) {
         extra.push_back(http::Header{"Authorization", "Bearer " + g_token});
     }
-    return g_http.request(method, path, body, extra, download);
+    return g_http.request(method, path, body, extra, download, nullptr, http::Client::Redirects::Reject);
 }
 
 std::filesystem::path session_file_path() {
-    const char* local = std::getenv("LOCALAPPDATA");
-    std::filesystem::path dir = local ? std::filesystem::path(local) : std::filesystem::current_path();
-    dir /= station::app_data_dir;
+    const auto dir = station::server_config::directory();
+    if (dir.empty()) return {};
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir / "session.json";
@@ -178,10 +166,25 @@ void reset_login_locked() {
 
 void set_base_url(const std::string& url) {
     std::lock_guard<std::mutex> lock(g_mu);
-    auto next = trim_trailing_slashes(with_scheme(url));
+    auto next = station::server_config::normalize(url);
     if (next == g_base) return;
     g_base = std::move(next);
     reset_login_locked();
+}
+
+std::string save_server_url(const std::string& url) {
+    auto next = station::server_config::normalize(url);
+    http::Client check;
+    if (next.empty() || !check.configure(next)) return "请填写有效的服务器地址，例如 https://files.example.org";
+    std::lock_guard lock(g_mu);
+    if (g_logged_in) return "请先退出登录再切换服务器";
+    if (!station::server_config::save(next)) return "无法保存服务器配置，请检查本机应用数据目录";
+    if (next != g_base) {
+        reset_login_locked();
+        clear_session_file();
+        g_base = std::move(next);
+    }
+    return {};
 }
 
 std::string base_url() {
@@ -199,12 +202,13 @@ static PingResult ping_result(const http::Response& res) {
 PingResult ping() {
     // 登录可以和匿名探测同时进行，网络等待不占用会话锁。
     http::Client client;
-    client.configure(base_url());
-    return ping_result(client.request("GET", "/api/v1/me"));
+    if (!client.configure(base_url())) return {false, "请在登录页设置服务器地址"};
+    return ping_result(client.request("GET", "/api/v1/me", {}, {}, nullptr, nullptr, http::Client::Redirects::Reject));
 }
 
 std::string login(const std::string& username, const std::string& password) {
     std::lock_guard<std::mutex> lock(g_mu);
+    if (g_base.empty()) return "请先设置服务器地址";
     if (username.empty()) return "请填写账号";
 
     reset_login_locked();
@@ -258,9 +262,10 @@ std::string submit_account(AccountAction action, const std::string& username,
     json body{{"username", username}, {signup ? "invite_code" : "reset_code", code},
               {signup ? "password" : "new_password", password}};
     http::Client client;
-    client.configure(base_url());
+    if (!client.configure(base_url())) return "请先设置服务器地址";
     const auto res = client.request("POST", signup ? "/api/v1/register" : "/api/v1/password/reset",
-                                    body.dump(), {http::Header{"Content-Type", "application/json"}});
+                                    body.dump(), {http::Header{"Content-Type", "application/json"}},
+                                    nullptr, nullptr, http::Client::Redirects::Reject);
     if (!res.transport_ok()) return "网络失败：" + res.error;
     if (res.status >= 200 && res.status < 300) return {};
     if (res.status == 429) return "操作太频繁，请稍后再试";
@@ -296,20 +301,17 @@ RestoredSession restore_session() {
         std::ifstream in(path, std::ios::binary);
         json j;
         in >> j;
-        auto base = j.value("base", std::string{});
-        // A local build can target a different server than a previous installation.
-        if (base != kDefaultBaseUrl) return {};
+        // Only an explicitly configured server may receive its own saved token.
+        if (g_base.empty() || j.value("base", std::string{}) != g_base) return {};
         auto token = j.value("token", std::string());
         auto user = j.value("user", std::string());
+        if (token.empty() || user.empty()) return {};
         reset_login_locked();
-        g_base = std::move(base);
         g_token = std::move(token);
         g_user = std::move(user);
     } catch (const std::exception&) {
         return {};
     }
-    if (g_base.empty()) g_base = kDefaultBaseUrl;
-    if (g_token.empty()) return {};
 
     auto res = call_locked("GET", "/api/v1/me");
     if (!res.transport_ok() || res.status != 200) {
@@ -437,7 +439,7 @@ struct Session {
     std::string send_raw(http::Response& response, const std::string& method, const std::string& path,
                          const std::string& body, http::Headers headers, const http::Download* sink,
                          const http::Transfer* upload = nullptr,
-                         http::Client::Redirects redirects = http::Client::Redirects::Follow) {
+                         http::Client::Redirects redirects = http::Client::Redirects::Reject) {
         {
             std::lock_guard lock(g_mu);
             if (!current_locked()) return "请先登录";

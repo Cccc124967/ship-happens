@@ -10,3 +10,5 @@ __pycache__/
 *.key
 *.pfx
 .env
+server.json
+session.json

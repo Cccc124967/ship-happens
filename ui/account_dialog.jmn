@@ -3,7 +3,7 @@ import "station_style.jmn"
 import "modal_sheet.jmn"
 import cpp "station_jobs.h"
 
-enum AccountSheet { closed, signup, recovery }
+enum AccountSheet { closed, signup, recovery, server }
 
 @View AccountField {
     let label: String
@@ -26,6 +26,7 @@ enum AccountSheet { closed, signup, recovery }
 
 @View AccountDialog {
     let signup: Bool
+    let server: Bool
     let initial_name: String
     let softness: Float
     let closing: Bool
@@ -33,7 +34,10 @@ enum AccountSheet { closed, signup, recovery }
     @Event present: () -> Void
     @Event dismiss: () -> Void
     @State ready: Bool = false
-    @Event on_close: (String) -> Void
+    @Event on_close: (String,Bool) -> Void
+    @Event on_server_saved: (Bool) -> Void
+    @State address: String = fs_api::base_url()
+    @State saved: Bool = false
     @State edited_name: std::optional<String> = std::nullopt
     @State code: String = ""
     @State secret: String = ""
@@ -51,17 +55,17 @@ enum AccountSheet { closed, signup, recovery }
         node {
             layout(width: .fill)
             timer(enabled: closing, delay_ms: sheet_unmount_delay(), on_timeout: {
-                on_close(done ? edited_name.value_or(initial_name) : "");
+                on_close(done ? edited_name.value_or(initial_name) : "",saved);
             })
             Row(width: .fill, gap: 10) {
                 node {
                     layout(width: 38, height: 38)
                     stack(h: .center, v: .center)
                     paint(color: done ? Color(0.87,0.96,0.90,1) : Color(0.92,0.93,1,1), radius: 12)
-                    Text(content: done ? "\uE73E" : signup ? "\uE8FA" : "\uE72E", family: "Segoe MDL2 Assets",
+                    Text(content: done ? "\uE73E" : server ? "\uE774" : signup ? "\uE8FA" : "\uE72E", family: "Segoe MDL2 Assets",
                          size: 18.0f, color: done ? Color(0.13,0.46,0.28,1) : indigo())
                 }
-                Text(content: done ? (signup ? "注册成功" : "密码已重置") : (signup ? "注册账号" : "找回密码"),
+                Text(content: server ? "服务器设置" : done ? (signup ? "注册成功" : "密码已重置") : (signup ? "注册账号" : "找回密码"),
                      size: 23.0f, weight: 700)
             }
         }
@@ -73,7 +77,16 @@ enum AccountSheet { closed, signup, recovery }
                 node {
                     layout(width: .fill)
                     linear(axis: .vertical, gap: window.height() < 530 ? 8 : 12, cross: .stretch)
-                    if (done) {
+                    if (server) {
+                        Text(content: "请填写可信的服务器地址。省略协议时默认使用 HTTPS。",
+                             size: 13.0f, color: quiet_ink(), wrap: .word)
+                        AccountField(label: "服务器地址", value: address, hint: "域名或 IP 地址，可附加端口",
+                                     autofocus: true, enabled: !submitting && !closing,
+                                     on_change: { (v) => address = v; error.clear(); },
+                                     on_submit: { if (!submitting && !closing && !saved) submitting = true; })
+                        Text(content: "保存后会清空密码并检测连接。切换服务器还会清空账号。",
+                             size: 13.0f, color: quiet_ink(), wrap: .word)
+                    } else if (done) {
                         Text(content: signup ? "现在可以使用新账号登录了。" : "现在可以使用新密码登录了。", color: quiet_ink())
                     } else {
                         Text(content: signup ? "请输入管理员发给你的一次性邀请码。" : "请输入管理员为这个账号生成的一次性重置码。",
@@ -96,7 +109,17 @@ enum AccountSheet { closed, signup, recovery }
             layout(width: .fill)
             linear(axis: .vertical, gap: 9, cross: .stretch)
             timer(enabled: submitting, delay_ms: 24, restart: tick, on_timeout: {
-                if (!job.active()) {
+                if (server) {
+                    // Compare canonical URLs so a spelling change alone keeps the account.
+                    const auto previous = fs_api::base_url();
+                    error = fs_api::save_server_url(address);
+                    submitting = false;
+                    if (error.empty()) {
+                        saved = true;
+                        on_server_saved(previous != fs_api::base_url());
+                        dismiss();
+                    }
+                } else if (!job.active()) {
                     error.clear();
                     if (secret != confirmation) {
                         error = "两次输入的密码不一致";
@@ -123,9 +146,10 @@ enum AccountSheet { closed, signup, recovery }
                 if (!done) {
                     StationButton(label: "取消", kind: .quiet, enabled: !submitting, on_click: { if (!closing) dismiss(); })
                 }
-                StationButton(label: done ? "返回登录" : submitting ? "正在提交…" : signup ? "创建账号" : "重置密码",
+                StationButton(label: server ? (submitting ? "正在保存…" : "保存") :
+                                     done ? "返回登录" : submitting ? "正在提交…" : signup ? "创建账号" : "重置密码",
                               kind: .primary, enabled: !submitting, on_click: {
-                                  if (closing || submitting) return;
+                                  if (closing || submitting || saved) return;
                                   if (done) dismiss();
                                   else submitting = true;
                               })

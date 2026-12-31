@@ -57,7 +57,9 @@ bool upload_pending(const UploadResume& resume);
 std::string completed_upload_id(const UploadResume& resume);
 
 // 服务器地址，例如 "http://127.0.0.1:8080"，结尾斜杠会被忽略。
-void set_base_url(const std::string& url);
+void set_base_url(const std::string& url);  // In-memory override for tests.
+// Login page only. Returns an empty string after the new setting is persisted.
+std::string save_server_url(const std::string& url);
 std::string base_url();
 
 struct PingResult {

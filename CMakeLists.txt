@@ -35,10 +35,8 @@ message(STATUS "JMN Public SDK 0.6.3 verified (${file_count} files)")
 
 set(relay_program "${PROJECT_NAME}")
 set(relay_description "什么寄吧 · 文件中转站")
-set(SHIP_SERVER_URL "http://127.0.0.1:8080" CACHE STRING "Base URL for your file server")
-if(NOT SHIP_SERVER_URL MATCHES "^https?://[a-zA-Z0-9._-]+(:[0-9]+)?(/[a-zA-Z0-9._/-]*)?$")
-    message(FATAL_ERROR "Provide an HTTP(S) server URL without credentials or query parameters.")
-endif()
+# Drop the old build-time URL from existing build directories.
+unset(SHIP_SERVER_URL CACHE)
 
 option(RELAY_ENABLE_FFMPEG "Use bundled FFmpeg for universal video playback (HEVC, AV1, MKV, FLV, etc.)" OFF)
 
@@ -177,7 +175,6 @@ if(RELAY_GITHUB_REPOSITORY AND
     message(FATAL_ERROR "RELAY_GITHUB_REPOSITORY must be owner/repository")
 endif()
 target_compile_definitions(FileStationDesktop PRIVATE RELAY_GITHUB_REPOSITORY="${RELAY_GITHUB_REPOSITORY}")
-target_compile_definitions(FileStationDesktop PRIVATE SHIP_SERVER_URL="${SHIP_SERVER_URL}")
 target_compile_definitions(FileStationDesktop PRIVATE RELAY_DESKTOP_VERSION="${PROJECT_VERSION}")
 target_sources(FileStationDesktop PRIVATE src/relay_update.cpp src/update_manifest.cpp
     src/update_signature.cpp src/update_install.cpp)

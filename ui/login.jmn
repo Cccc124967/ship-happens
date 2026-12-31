@@ -60,14 +60,18 @@ import cpp "station_jobs.h"
             })
             LoginFields(account: account, password: password, password_focus: focus_request + password_focus,
                         compact: compact, enabled: !job.active(), checking: checking, online: online,
-                        service_detail: service_detail, check_enabled: !checking,
+                        service_detail: service_detail, check_enabled: !checking && !job.active() && !flying && sheet == AccountSheet::closed,
                         on_account: { (v) => account = v; }, on_password: { (v) => password = v; },
-                        on_check_service: { on_check_service(); },
+                        on_check_service: {
+                            if (checking || flying || job.active() || dismissing || sheet != AccountSheet::closed) return;
+                            if (fs_api::base_url().empty()) { message.clear(); on_sheet_change(AccountSheet::server); }
+                            else on_check_service();
+                        },
                         on_login: {
-                            if (!flying && !job.active() && sheet == AccountSheet::closed) {
-                                message.clear();
-                                job = station::sign_in(account, password);
-                            }
+                            if (flying || job.active() || dismissing || sheet != AccountSheet::closed) return;
+                            message.clear();
+                            if (fs_api::base_url().empty()) on_sheet_change(AccountSheet::server);
+                            else job = station::sign_in(account, password);
                         })
             node {
                 layout(width: .fill, min_height: 40, pad_top: 8)
@@ -76,15 +80,21 @@ import cpp "station_jobs.h"
                     SvgGlyph(icon: station::icons::loading(), size: 18.0f)
                     Text(content: "正在登录…", size: 13.0f, muted: true)
                 } else {
-                    StationButton(label: "忘记密码", kind: .quiet, small: true,
-                                  on_click: { message.clear(); on_sheet_change(AccountSheet::recovery); })
-                    node { layout(width: 1, height: 12) paint(color: hairline()) }
-                    StationButton(label: "注册", kind: .quiet, small: true,
-                                  on_click: { message.clear(); on_sheet_change(AccountSheet::signup); })
+                    for (action in std::array{AccountSheet::recovery,AccountSheet::signup,AccountSheet::server}) key(static_cast<int>(action)) {
+                        if (action != AccountSheet::recovery) {
+                            node { layout(width: 1, height: 12) paint(color: hairline()) }
+                        }
+                        StationButton(label: action == AccountSheet::recovery ? "忘记密码" : action == AccountSheet::signup ? "注册" : "服务器",
+                                      kind: .quiet, small: true, on_click: {
+                                          if (flying || job.active() || dismissing || sheet != AccountSheet::closed) return;
+                                          message.clear();
+                                          on_sheet_change(fs_api::base_url().empty() ? AccountSheet::server : action);
+                                      })
+                    }
                 }
             }
         }
-        if (expired && !warned && !flying && job.active()==false && message.empty()) {
+        if (expired && !warned && !flying && !job.active() && message.empty() && sheet == AccountSheet::closed) {
             LoginResultCard(success: false, message: "登录已失效，请重新登录", on_finished: { warned=true; })
         }
         for (notice in std::array{result_id}) key(notice) {
@@ -94,16 +104,22 @@ import cpp "station_jobs.h"
         }
         for (mode in std::array{sheet}) key(static_cast<int>(mode)) {
             if (mode != AccountSheet::closed) {
-                AccountDialog(signup: mode == AccountSheet::signup,
+                AccountDialog(signup: mode == AccountSheet::signup, server: mode == AccountSheet::server,
                               softness: softness, closing: dismissing,
                               present: { on_presented(true); },
                               dismiss: { dismissing = true; on_presented(false); },
-                              initial_name: mode == AccountSheet::signup ? "" : account,
-                              on_close: { (name) =>
+                              initial_name: mode == AccountSheet::recovery ? account : "",
+                              on_server_saved: { (changed) =>
+                                  password.clear();
+                                  if (changed) account.clear();
+                                  warned = true;
+                              },
+                              on_close: { (name,saved) =>
                                   if (!name.empty()) { account = name; password.clear(); }
                                   dismissing = false;
                                   on_sheet_change(AccountSheet::closed);
                                   ++password_focus;
+                                  if (saved) on_check_service();
                               })
             }
         }
