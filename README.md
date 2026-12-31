@@ -1,10 +1,16 @@
-# 什么寄吧 · ship-happens
+# 寄吧 · ship-happens
 
 Windows x64 文件中转站客户端。支持拖入上传、拖出下载、文件夹传输、断点续传、共享剪切板和音视频、PDF 预览。
 
-**[下载普通版源码](https://github.com/Cccc124967/ship-happens/archive/refs/heads/main.zip)**
+**[下载 Windows x64 安装器](https://github.com/Cccc124967/ship-happens/releases/latest/download/Relay-Client-Setup-win-x64.exe)** · [便携 ZIP](https://github.com/Cccc124967/ship-happens/releases/latest/download/Relay-Client-win-x64.zip) · [版本说明](https://github.com/Cccc124967/ship-happens/releases/latest) · [下载源码](https://github.com/Cccc124967/ship-happens/archive/refs/heads/main.zip)
 
 本仓库包含普通版客户端源码（仓库根目录）与配套自托管服务端源码（[`server/`](server/README.md)）。请检出 `main` 分支，旧的 `v1.0.1` 标签早于首次源码提交。
+
+## 安装与升级
+
+运行安装器，点「浏览」选择安装位置，确认目录后点击「立即安装」。也可以把便携 ZIP 解压到空目录，运行 `FileStationDesktop.exe`。首次启动请在登录页点击「服务器」，填写自己的服务地址。
+
+从旧中文名升级到「寄吧」时，旧版更新器会拒绝新产品名，请先退出旧程序并手动安装一次。安装版可选择原安装目录，便携版请解压到新目录。两种方式都沿用原有配置和传输队列。
 
 ## 构建普通版
 
@@ -28,6 +34,12 @@ pwsh -File build.ps1 -FFmpeg -FFmpegRoot 'C:/sdk/ffmpeg'
 
 自编译版默认关闭发行包更新源。可用 `-UpdateRepository Cccc124967/ship-happens` 启用官方更新检查。安装官方更新会替换本地自编译的程序。客户端仅包含验签公钥。
 
+构建完成后，可在仓库根目录生成单文件离线安装器。安装器和 SHA-256 校验文件保存在 `build/installers/client/`。
+
+```powershell
+pwsh -File tools/build_installer.ps1
+```
+
 ## 服务端部署（`server/`）
 
 [`server/`](server/README.md) 为单二进制 Go + SQLite（WAL）自托管后端，内嵌网页端，提供分片续传、私有/公开区（含匿名发布）、取件分享、预览隔离域、音视频缩略图与媒体元信息、跨平台魔数安全嗅探、定时销毁剪切板及管理员治理接口（Schema v13）。
@@ -42,7 +54,7 @@ docker compose up -d --build
 
 详细配置、反向代理要求与首个邀请码/管理员签发见 [服务端部署说明](server/README.md) 和 [HTTP API 文档](server/API.md)。
 
-## 与 v1.0.1 发行版的差异
+## 自行构建说明
 
 - 这里是普通版的独立源码快照。服务地址在登录页设置，登录框不预填账号。
 - 构建使用随仓库提供的 [JMN Public SDK 0.6.3 修订包](third_party/README.md)。登录、退出及文件预览沿用发行版的点到点动画。程序目录和文件名编码转换使用 Windows API。

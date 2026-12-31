@@ -100,7 +100,7 @@ inline std::string stamp(double t, bool precise = false) {
     return out;
 }
 inline std::string metadata(const State& s) {
-    if (s.width<=0) return "什么寄吧";
+    if (s.width<=0) return "寄吧";
     if (s.fps<=0) return std::to_string(s.width)+" × "+std::to_string(s.height);
     char out[90];
     std::snprintf(out,sizeof(out),"%d × %d    ·    %.4g FPS",s.width,s.height,s.fps);

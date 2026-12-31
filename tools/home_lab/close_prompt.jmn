@@ -27,7 +27,7 @@ import cpp "preferences.h"
             layout(width: .fill, height: 32)
             linear(axis: .horizontal, cross: .center, gap: 9)
             RelayMark(size: 22.f, ink: home_accent(daylight))
-            Text(content: "关闭「什么寄吧」", size: 19.f, weight: 700, color: home_ink(daylight))
+            Text(content: "关闭「寄吧」", size: 19.f, weight: 700, color: home_ink(daylight))
             node { layout(grow: 1) }
             LabAction(icon: lab::glyph_close(daylight), hint: "取消   Esc", tilt: 24, lift: 0, small: true,
                       on_click: { action=0; zoom(false); })
@@ -45,7 +45,7 @@ import cpp "preferences.h"
             })
         }
         Text(content: transfers>0 ? std::string("还有 ")+std::to_string(transfers)+" 个传输任务。最小化后可在后台传输。\n退出会保存队列，下次登录时恢复，暂停状态保留。" :
-                      "最小化后，「什么寄吧」会继续在后台运行。\n点击托盘图标即可返回主窗口。",
+                      "最小化后，「寄吧」会继续在后台运行。\n点击托盘图标即可返回主窗口。",
              size: 14.f, color: home_muted(daylight), wrap: .word)
         if (tray_failed || save_failed || !error.empty()) {
             Text(content: !error.empty() ? error : save_failed ? "队列保存失败，请检查本地空间和写入权限。" : "托盘暂时不可用，请重试或直接退出。", size: 13.f, color: home_danger(daylight))

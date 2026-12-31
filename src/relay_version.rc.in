@@ -24,7 +24,7 @@ BEGIN
             VALUE "FileVersion", "@PROJECT_VERSION@\0"
             VALUE "InternalName", "@relay_program@\0"
             VALUE "OriginalFilename", "@relay_program@.exe\0"
-            VALUE "ProductName", "什么寄吧\0"
+            VALUE "ProductName", "寄吧\0"
             VALUE "ProductVersion", "@PROJECT_VERSION@\0"
         END
     END

@@ -45,7 +45,7 @@ import cpp "lyric_input.h"
                 layout(grow: 1, min_width: 0, margin_right: 8)
                 linear(axis: .vertical, gap: 3, cross: .stretch)
                 Text(content: title, wrap: .none, max_lines: 1, overflow: .ellipsis, size: std::clamp(side*.088f,20.f,34.f), weight: 700, color: white_ink())
-                Text(content: demo ? "什么寄吧 · 原创示例词" : remote ? "文件中转站" : local ? artist.empty() ? "本地音乐" : artist : timed ? "本地歌词  ·  逐字" : "本地歌词  ·  逐行", size: std::clamp(side*.052f,13.f,18.f), color: pearl(.68f), wrap: .none, max_lines: 1, overflow: .ellipsis)
+                Text(content: demo ? "寄吧 · 原创示例词" : remote ? "文件中转站" : local ? artist.empty() ? "本地音乐" : artist : timed ? "本地歌词  ·  逐字" : "本地歌词  ·  逐行", size: std::clamp(side*.052f,13.f,18.f), color: pearl(.68f), wrap: .none, max_lines: 1, overflow: .ellipsis)
             }
             node {
                 layout(height: 24)

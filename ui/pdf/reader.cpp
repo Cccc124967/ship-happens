@@ -38,7 +38,7 @@ bool confirm_exit() {
     const auto changed=active_editor.lock();
     if(!changed || !*changed) return true;
     return MessageBoxW(GetActiveWindow(),L"仍有未保存的 PDF 标注。要放弃标注并关闭窗口吗？",
-        L"什么寄吧 · PDF",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES;
+        L"寄吧 · PDF",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES;
 }
 void Reader::guard() {
     if(close_guard) *close_guard=dirty() || (panel==type_note && !field.empty());

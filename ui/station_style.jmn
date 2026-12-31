@@ -64,7 +64,7 @@ func station_theme() -> UITheme {
 
 @View RelayName {
     let inverse: Bool = false
-    Text(content: "什么寄吧", family: "Microsoft YaHei UI", size: 29.0f, weight: 700,
+    Text(content: "寄吧", family: "Microsoft YaHei UI", size: 29.0f, weight: 700,
          color: inverse ? white_ink() : midnight(), wrap: .none)
 }
 

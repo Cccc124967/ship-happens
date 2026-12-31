@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(FileStationDesktop VERSION 1.0.1 LANGUAGES C CXX RC)
+project(FileStationDesktop VERSION 1.0.2 LANGUAGES C CXX RC)
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Use the Visual Studio x64 toolchain for Windows.")
 endif()
@@ -34,7 +34,7 @@ endforeach()
 message(STATUS "JMN Public SDK 0.6.3 verified (${file_count} files)")
 
 set(relay_program "${PROJECT_NAME}")
-set(relay_description "什么寄吧 · 文件中转站")
+set(relay_description "寄吧 · 文件中转站")
 # Drop the old build-time URL from existing build directories.
 unset(SHIP_SERVER_URL CACHE)
 

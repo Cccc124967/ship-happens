@@ -326,7 +326,7 @@ import cpp "relay_update.h"
             node {
                 layout(width: .fill)
                 linear(axis: .horizontal, cross: .center, gap: 7)
-                Text(content: "什么寄吧 "+update.current, size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+                Text(content: "寄吧 "+update.current, size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
                 if (update.progress>=0) {
                     Text(content: std::to_string(update.progress)+"%", size: 12.f, weight: 600,
                          color: home_accent(daylight), wrap: .none)

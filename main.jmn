@@ -482,7 +482,7 @@ import cpp "station_jobs.h"
         RootPage(stage: stage, close_prompt: close_prompt, close_choice: { (v) => close_prompt=v; }, route_movie: { (v) => stage = v; })
     }
     if (stage >= lab::opening_window) {
-        Window(title: "什么寄吧 · 视频播放器", style: .borderless, resizable: true,
+        Window(title: "寄吧 · 视频播放器", style: .borderless, resizable: true,
                initial_display: lab::flight_display(), initial_x: lab::flight_x(), initial_y: lab::flight_y(),
                initial_width: lab::flight_width(), initial_height: lab::flight_height(),
                min_width: stage == lab::independent ? 760 : 1, min_height: stage == lab::independent ? 436 : 1,

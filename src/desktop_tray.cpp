@@ -125,7 +125,7 @@ void show_next() {
     info.hBalloonIcon = icon.hIcon;
     tray.reminder_visible = std::exchange(tray.remind, false);
     if (tray.reminder_visible) {
-        wcscpy_s(info.szInfoTitle, L"什么寄吧 · 已最小化到托盘");
+        wcscpy_s(info.szInfoTitle, L"寄吧 · 已最小化到托盘");
         wcscpy_s(info.szInfo, L"传输会在后台继续。点击托盘图标可返回主窗口。");
     } else if (!tray.pending.empty()) {
         auto& notice = tray.pending.front();
@@ -133,7 +133,7 @@ void show_next() {
         copy_text(info.szInfo, notice.message);
         tray.pending.pop_front();
     } else {
-        wcscpy_s(info.szInfoTitle, L"什么寄吧 · 传输完成");
+        wcscpy_s(info.szInfoTitle, L"寄吧 · 传输完成");
         copy_text(info.szInfo, "另有 " + std::to_string(std::exchange(tray.overflow, 0)) + " 个文件传输完成");
     }
     // Windows can suppress a balloon without a terminal callback. Do not let
@@ -161,7 +161,7 @@ void popup_menu(POINT position) {
     AppendMenuW(menu, MF_STRING, 1, L"显示主窗口");
     SetMenuDefaultItem(menu, 1, FALSE);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, IsWindowEnabled(owner) ? MF_STRING : MF_GRAYED, 2, L"退出什么寄吧");
+    AppendMenuW(menu, IsWindowEnabled(owner) ? MF_STRING : MF_GRAYED, 2, L"退出寄吧");
     SetForegroundWindow(owner);
     const auto command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                                            position.x, position.y, owner, nullptr);
@@ -249,7 +249,7 @@ saya::Window* bind_main(const jmn::dsl_runtime::WindowRef& ref) {
     icon.uID = 1;
     icon.uFlags = NIF_MESSAGE | NIF_TIP | NIF_ICON | NIF_SHOWTIP;
     icon.uCallbackMessage = callback_message;
-    wcscpy_s(icon.szTip, L"什么寄吧 · 文件中转站");
+    wcscpy_s(icon.szTip, L"寄吧 · 文件中转站");
     return window;
 }
 } // namespace

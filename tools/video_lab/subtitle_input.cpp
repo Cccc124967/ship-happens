@@ -224,14 +224,14 @@ HWND host_window(Media type) {
         wchar_t buffer[64]{};
         GetWindowTextW(hwnd, buffer, 64);
         const std::wstring_view title(buffer);
-        const bool home = title == L"什么寄吧 · 文件中转站" ||
-                          title == L"什么寄吧 · 主页设计预览";
+        const bool home = title == L"寄吧 · 文件中转站" ||
+                          title == L"寄吧 · 主页设计预览";
         if (candidate.type == Media::Music) {
-            if (!home && title != L"什么寄吧 · 歌词实验室") return TRUE;
+            if (!home && title != L"寄吧 · 歌词实验室") return TRUE;
             candidate.window = hwnd;
             return FALSE;
         }
-        if (title == L"什么寄吧 · 视频播放器") {
+        if (title == L"寄吧 · 视频播放器") {
             candidate.window = hwnd;
             return FALSE;
         }

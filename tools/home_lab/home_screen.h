@@ -47,16 +47,15 @@ inline StripBox strip_box(float w, bool sidebar) {
     return {start + std::max(0.f, (end-start-width)*.5f), stacked ? 99.f : 50.f, width};
 }
 
-// HomeTitleBar anchors the name at x=145. Each of the four CJK glyphs
-// occupies one em. Leave 8 DIP between the final glyph and the tabs.
-inline constexpr float name_width=4.f*29.f, tabs_origin=145.f+8.f;
+// Each glyph in the 寄吧 wordmark occupies one em. Keep the tabs 8 DIP away.
+inline constexpr float name_width=2.f*29.f, tabs_origin=145.f+8.f;
 // Four 44-DIP caption buttons, the 6-DIP resize grip and a 4-DIP gap.
 inline constexpr float caption_reserve=4.f*44.f+6.f+4.f;
 inline float space_name_scale(float w, bool admin=false) {
     // Share new space between the wordmark and tabs as the window grows.
-    const float title=4.f*std::clamp(16.f+(w-465.f)*.15f,16.f,29.f);
+    const float title=2.f*std::clamp(16.f+(w-465.f)*.15f,16.f,29.f);
     const float room=w-caption_reserve-tabs_origin-(admin ? 87.f : 60.f);
-    return std::min(title,std::max(39.f,room))/name_width;
+    return std::clamp(room,32.f,title)/name_width;
 }
 
 inline StripBox space_box(float w, bool docked, bool admin=false) {

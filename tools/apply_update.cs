@@ -16,7 +16,8 @@ using System.Threading;
 static class RelayInstaller
 {
     // Framework csc reads a BOM-less file using the machine's ANSI code page.
-    internal const string ProductName = "\u4ec0\u4e48\u5bc4\u5427";
+    internal const string ProductName = "\u5bc4\u5427";
+    const string LegacyProductName = "\u4ec0\u4e48" + ProductName;
     const string Desktop = "FileStationDesktop.exe";
     // Only accept files from the Windows client distribution.
     static readonly string[] Folders = { "licenses", "licenses/ffmpeg", "licenses/pdfium" };
@@ -65,11 +66,13 @@ static class RelayInstaller
         using (var f = File.OpenRead(path)) return Hash(f);
     }
 
-    static Version ProgramVersion(string path) {
+    static Version ProgramVersion(string path, bool installed = false) {
         var info = FileVersionInfo.GetVersionInfo(path);
         var file = new Version(info.FileMajorPart,info.FileMinorPart,info.FileBuildPart,info.FilePrivatePart);
         var product = new Version(info.ProductMajorPart,info.ProductMinorPart,info.ProductBuildPart,info.ProductPrivatePart);
-        Require(info.ProductName == ProductName && info.OriginalFilename == program && file == product &&
+        // Only an installed client can predate the rename.
+        Require((info.ProductName == ProductName || (installed && info.ProductName == LegacyProductName)) &&
+                info.OriginalFilename == program && file == product &&
                 info.ProductVersion == info.FileVersion && file.ToString() == info.FileVersion + ".0");
         return new Version(info.FileVersion);
     }
@@ -226,7 +229,7 @@ static class RelayInstaller
                 LocalFile(self);
                 CheckTargets();
                 original = HashFile(exe);
-                Require(new Version(version) > ProgramVersion(exe));
+                Require(new Version(version) > ProgramVersion(exe, installed: true));
                 code = 12;
                 LocalFile(args[2]);
                 using (var data = File.OpenRead(args[2])) {
