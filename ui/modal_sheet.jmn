@@ -1,0 +1,88 @@
+import "std"
+import "motion_style.jmn"
+import cpp "relay_motion.h"
+
+func sheet_motion(closing: Bool) -> TweenSpec {
+    return sheet_curve(lab::duration(closing ? sheet_close_ms() : sheet_open_ms())/1000.f);
+}
+func sheet_unmount_delay() -> Int {
+    // Keep the modal focus trap through the final frame of the backdrop.
+    return saya::Window::system_reduced_motion() ? 0 : lab::duration(sheet_close_ms()+10);
+}
+
+// JMN 0.6 has no blur transition channel. Sample one track for the scene
+// transform and the live backdrop so they also reverse together mid-flight.
+@View SheetZoom {
+    let presented: Bool
+    @State softness: Float = 0.f
+    @Event changed: (Float) -> Void
+    @Content children
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        node {
+            layout(width: presented ? 12.f : 0.f, height: 0, on_resize: { (w,h) => softness=w; changed(w); })
+            hit_test(policy: .none)
+            transition(width: sheet_motion(!presented))
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .start, v: .start)
+            transform(scale_x: 1.f+softness*0.003f, scale_y: 1.f+softness*0.003f)
+            children()
+        }
+    }
+}
+
+@View RelaySheet {
+    let width: Float
+    let height: Length = .auto
+    let pad: Float = 0
+    let gap: Float = 0
+    let surface: Color
+    let outline: Color = Color(0,0,0,0)
+    let softness: Float
+    let ready: Bool
+    let closing: Bool
+    let blocked: Bool
+    @Event present: () -> Void
+    @Event cancel: () -> Void
+    @Content default children
+    @Content controls { }
+
+    node {
+        popover(attach: .window, kind: .modal, on_dismiss: { if (!blocked && !closing) cancel(); })
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: !ready && !closing, on_timeout: { if (!closing) present(); })
+        // Sample the whole scene (including the parcel), never the panel itself.
+        node {
+            layout(width: .fill, height: .fill)
+            hit_test(policy: .none)
+            backdrop_filter(effects: [Blur(softness)], sampling: .live)
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            paint(color: Color(0.017,0.024,0.070,0.40))
+            layer(opacity: ready && !closing ? 1.0f : 0.0f)
+            transition(opacity: sheet_motion(closing))
+            input(on_click: { if (!blocked && !closing) cancel(); })
+        }
+        node {
+            layout(width: width, height: height, max_height: std::max(0.f,window.height()-32.f), pad: pad)
+            linear(axis: .vertical, cross: .stretch, gap: gap)
+            hit_test(policy: closing ? .none : .opaque)
+            paint(color: surface, radius: 26)
+            border(color: outline, width: 1, radius: 26)
+            shadow(color: Color(0,0.01,0.05,0.42), radius: 26, blur: 34, offset_y: 16)
+            layer(opacity: ready && !closing ? 1.0f : 0.0f)
+            transform(scale_x: ready && !closing ? 1.0f : 0.84f, scale_y: ready && !closing ? 1.0f : 0.84f,
+                      translate_y: ready && !closing ? 0.0f : 14.0f)
+            transition(default_motion: closing || lab::motion_mode != 0 ? MotionSpec(sheet_motion(closing)) : MotionSpec(SpringSpec::snappy()),
+                       width: TweenSpec::linear(0), height: TweenSpec::linear(0),
+                       opacity: TweenSpec::ease_out(lab::duration(closing ? sheet_fade_out_ms() : sheet_fade_in_ms())/1000.f))
+            children()
+        }
+        controls()
+    }
+}

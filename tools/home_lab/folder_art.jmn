@@ -1,0 +1,72 @@
+import "std"
+import "../../ui/station_style.jmn"
+import "../../ui/motion_style.jmn"
+import cpp "folder_art.h"
+
+// A fixed illustration. Neither the inset sheet nor the photo comes from
+// the folder's contents. Only the upper edges move around the bottom fold.
+@View FolderLayers {
+    let size: Float
+    let filled: Bool
+    let lift: Float
+    let speed: TweenSpec
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        Image(source: lab::folder_art::back(), width: size, height: size, fit: .contain, radius: 0.f)
+        if (filled) {
+            node {
+                layout(width: size, height: size)
+                image(source: lab::folder_art::photo(), fit: .contain, radius: 0)
+                transform(translate_y: -size*.04f*lift, rotation_deg: 4.f*lift, pivot_x: .58f, pivot_y: .65f)
+                transition(default_motion: speed)
+            }
+            node {
+                layout(width: size, height: size)
+                image(source: lab::folder_art::paper(), fit: .contain, radius: 0)
+                transform(translate_y: -size*.07f*lift, rotation_deg: -4.f*lift, pivot_x: .4f, pivot_y: .65f)
+                transition(default_motion: speed)
+            }
+        }
+        node {
+            layout(width: size, height: size)
+            stack(h: .center, v: .center)
+            image(source: lab::folder_art::cover(), fit: .contain, radius: 0)
+            transform(scale_y: 1.f-.14f*lift, pivot_y: .84f)
+            transition(default_motion: speed)
+            node {
+                layout(width: size*.19f, height: size*.19f)
+                transform(translate_x: size*.035f, translate_y: size*.15f)
+                layer(opacity: .88f+.12f*lift)
+                transition(opacity: speed)
+                RelayMark(size: size*.19f, ink: white_ink())
+            }
+        }
+    }
+}
+
+@View FolderArt {
+    let size: Float
+    let filled: Bool = true
+    let trigger: Int = 0
+    @State finished: Int = 0
+    @State phase: Int = 1
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        for (cue in std::array{80,240,360,action_icon_ms()}) key(cue) {
+            node {
+                layout(width: 0, height: 0)
+                timer(enabled: trigger!=finished, delay_ms: cue, on_timeout: {
+                    if (cue==action_icon_ms()) { finished=trigger; phase=1; }
+                    else phase=cue==80 ? 2 : cue==240 ? 3 : 4;
+                })
+            }
+        }
+        FolderLayers(size: size, filled: filled,
+                     lift: trigger==finished ? 0.f : phase==1 ? -.22f : phase==2 ? 1.f : phase==3 ? -.12f : 0.f,
+                     speed: TweenSpec::bezier(phase==1 ? .08f : phase==2 ? .16f : .12f,.2f,0,.18f,1))
+    }
+}

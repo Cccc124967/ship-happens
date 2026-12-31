@@ -1,0 +1,46 @@
+import "std"
+import cpp "picture.h"
+
+func picture_motion() -> TweenSpec {
+    return TweenSpec::bezier(0.45f,0.16f,0.80f,0.25f,1.0f);
+}
+
+@View MoviePicture {
+    let film: ImageSource
+    let s: cine::State
+    let width: Float
+    let height: Float
+    let picture: cine::Picture
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        clip(radius: 0)
+        // Filter only the visible viewport. Neutral multipliers bypass the
+        // compositor pass while comparing or when no correction is applied.
+        content_filter(effects: [Brightness(picture.comparing ? 1.f : 1.f + picture.bright*.01f),
+                                 Contrast(picture.comparing ? 1.f : 1.f + picture.contrast*.01f),
+                                 Saturation(picture.comparing ? 1.f : 1.f + picture.saturation*.01f)])
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .center, v: .center)
+            // Mirror in screen space even after rotating a portrait clip.
+            transform(scale_x: picture.mirror ? -1.f : 1.f)
+            transition(scale_x: picture_motion())
+            MovieFrame(film: film, rotation: picture.rotation,
+                       scale: cine::picture_scale(picture,s,width,height,window.display().dpi_scale*window.display().backing_scale))
+        }
+    }
+}
+
+@View MovieFrame {
+    let film: ImageSource
+    let rotation: Int
+    let scale: Float
+    node {
+        layout(width: .fill, height: .fill)
+        image(source: film, radius: 0, fit: .contain)
+        transform(scale_x: scale, scale_y: scale, rotation_deg: float(rotation))
+        transition(default_motion: picture_motion())
+    }
+}

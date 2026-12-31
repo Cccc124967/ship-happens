@@ -1,0 +1,39 @@
+import "std"
+import "controls.jmn"
+import "sheet_strip.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+
+// A new keyed overlay starts a fresh choice for this file or drop batch.
+// A one-time selection never changes the saved default.
+@View UploadActions {
+    @Context daylight: Bool = false
+    let prefs: lab::Preferences
+    let drop: Bool = false
+    let enabled: Bool = true
+    @Event act: (Int,Int) -> Void
+    @State choice: Int = -1
+    Column(width: .fill, gap: 12) {
+        if (prefs.ask_retention) {
+            node {
+                layout(width: .fill, height: 38)
+                linear(axis: .horizontal, cross: .center, gap: 8)
+                Text(content: "保存时间", size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+                node { layout(grow: 1) }
+                SheetStrip(group: .retention, width: 296.f, selected: choice < 0 ? prefs.retention : choice,
+                           enabled: enabled, choose: { (i) => choice=i; })
+            }
+        }
+        Row(gap: 8) {
+            LabAction(icon: lab::glyph_up(true), small: true, bright: true, enabled: enabled,
+                      title: std::string(drop || !lab::production ? "确认上传" : "选择文件") +
+                             (prefs.ask_retention ? std::string{} : std::string(" · ")+sheet_label(SheetGroup::retention,prefs.retention)),
+                      on_click: { act(drop ? lab::send_drop : lab::upload,choice < 0 ? prefs.retention : choice); })
+            if (drop || !lab::production) {
+                LabAction(icon: lab::glyph_back(daylight), title: "取消", small: true, on_click: { act(lab::panel,lab::none); })
+            } else {
+                LabAction(icon: lab::glyph_folder(daylight), title: "新建文件夹", small: true, selected: true, on_click: { act(lab::panel,lab::new_folder); })
+            }
+        }
+    }
+}

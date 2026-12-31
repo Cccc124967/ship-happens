@@ -1,0 +1,126 @@
+import "std"
+import "svg_icon.jmn"
+
+func midnight() -> Color { return Color(0.055, 0.075, 0.155, 1); }
+func indigo() -> Color { return Color(0.265, 0.310, 0.905, 1); }
+func signal() -> Color { return Color(0.765, 0.985, 0.550, 1); }
+func white_ink() -> Color { return Color(0.985, 0.990, 1, 1); }
+func quiet_ink() -> Color { return Color(0.345, 0.380, 0.470, 1); }
+func hairline() -> Color { return Color(0.845, 0.860, 0.905, 1); }
+func dark_surface() -> Color { return Color(0.105, 0.130, 0.225, 1); }
+func dark_muted() -> Color { return Color(0.640, 0.690, 0.790, 1); }
+// Explicit context keeps the login, illustrations and media independent.
+// Flight controls and filled brand buttons retain their original contrast.
+func home_bg(day: Bool) -> Color { return day ? Color(0.941,0.952,0.984,1) : midnight(); }
+func home_ink(day: Bool) -> Color { return day ? midnight() : white_ink(); }
+func home_surface(day: Bool) -> Color { return day ? Color(1,1,1,1) : dark_surface(); }
+func home_muted(day: Bool) -> Color { return day ? quiet_ink() : dark_muted(); }
+func home_accent(day: Bool) -> Color { return day ? indigo() : signal(); }
+func home_selection(day: Bool) -> Color { return day ? Color(0.900,0.918,1,1) : Color(0.177,0.223,0.343,1); }
+func home_hover(day: Bool) -> Color { return day ? Color(0.944,0.954,0.996,1) : Color(0.149,0.18,0.286,1); }
+func home_danger(day: Bool) -> Color { return day ? Color(.74,.12,.20,1) : Color(1,.58,.62,1); }
+func home_warning(day: Bool) -> Color { return day ? Color(.65,.34,.04,1) : Color(1,.74,.47,1); }
+func home_rule(day: Bool) -> Color { return day ? Color(0.07,0.10,0.24,0.09) : Color(1,1,1,0.08); }
+func login_panel_width(w: Float) -> Float { return w * (1.05f / 2.05f); }
+func compact_login(w: Float) -> Bool { return w < 775.0f; }
+func brand_inset(compact: Bool) -> Float { return compact ? 16.0f : 32.0f; }
+
+func station_theme() -> UITheme {
+    auto t = UITheme::light().with_motion(true, 0.16);
+    t.palette.bg = Color(0.965, 0.970, 0.980, 1);
+    t.palette.text = midnight();
+    t.palette.text_muted = quiet_ink();
+    t.palette.border = hairline();
+    t.palette.divider = Color(0.890, 0.900, 0.930, 1);
+    t.palette.primary = indigo();
+    t.palette.primary_soft = Color(0.925, 0.930, 0.995, 1);
+    t.palette.surface_subtle = Color(0.955, 0.960, 0.982, 1);
+    t.palette.focus_ring = Color(0.38, 0.43, 0.95, 0.55);
+    t.radii.md = 8;
+    t.radii.lg = 14;
+    return t;
+}
+
+// The two strokes are the same relay mark on the masthead and on the parcel.
+@View RelayMark {
+    let size: Float = 30.0f
+    let ink: Color = indigo()
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        node {
+            layout(width: size * 0.24f, height: size * 0.72f)
+            paint(color: ink, radius: size * 0.11f)
+            transform(translate_x: -size * 0.19f, translate_y: size * 0.10f, rotation_deg: 35)
+        }
+        node {
+            layout(width: size * 0.24f, height: size * 0.72f)
+            paint(color: ink, radius: size * 0.11f)
+            transform(translate_x: size * 0.19f, translate_y: -size * 0.10f, rotation_deg: 35)
+        }
+    }
+}
+
+@View RelayName {
+    let inverse: Bool = false
+    Text(content: "什么寄吧", family: "Microsoft YaHei UI", size: 29.0f, weight: 700,
+         color: inverse ? white_ink() : midnight(), wrap: .none)
+}
+
+@View Wordmark {
+    Row(gap: 8) {
+        RelayMark(ink: indigo(), size: 31.0f)
+        RelayName()
+    }
+}
+
+enum ActionStyle { primary, signal, outline, quiet, destructive }
+func action_fill(kind: ActionStyle, over: Bool, down: Bool) -> Color {
+    if (kind == ActionStyle::primary) return down ? Color(0.20,0.22,0.70,1) : over ? Color(0.32,0.37,0.98,1) : indigo();
+    if (kind == ActionStyle::signal) return down ? Color(0.64,0.88,0.44,1) : over ? Color(0.84,1,0.66,1) : signal();
+    if (kind == ActionStyle::destructive && (over || down)) return Color(1,0.91,0.92,1);
+    if (over || down) return Color(0.91,0.93,0.99,1);
+    return kind == ActionStyle::outline ? white_ink() : Color(1,1,1,0);
+}
+
+@View StationButton {
+    let label: String
+    let icon: station::SvgIcon = station::SvgIcon{}
+    let motion: IconMotion = .still
+    let kind: ActionStyle = .outline
+    let wide: Bool = false
+    let small: Bool = false
+    let enabled: Bool = true
+    @Event on_click: () -> Void
+    @State over: Bool = false
+    @State down: Bool = false
+    @State ring: Bool = false
+
+    node {
+        layout(width: wide ? .fill : .auto, height: small ? 32 : 43, pad_x: small ? 9 : 19)
+        linear(axis: .horizontal, main: .center, cross: .center, gap: small ? 5 : 8)
+        paint(color: action_fill(kind, enabled && over, enabled && down), radius: 8)
+        border(color: ring ? indigo() : kind == ActionStyle::outline ? hairline() : Color(0,0,0,0),
+               width: ring ? 2.0f : 1.0f, radius: 8)
+        layer(opacity: enabled ? 1.0f : 0.56f)
+        transform(scale_x: enabled && down ? 0.965f : 1.0f, scale_y: enabled && down ? 0.965f : 1.0f,
+                  translate_y: enabled && over && !down ? -1.0f : 0.0f)
+        transition(scale_x: SpringSpec::snappy(), scale_y: SpringSpec::snappy(), translate_y: SpringSpec::snappy(),
+                   background_color: TweenSpec::ease_out(0.14), opacity: TweenSpec::ease_out(0.14))
+        focus(enabled: enabled, on_state: { (f, v) => ring = f && v; })
+        input(enabled: enabled, on_state: { (h, p) => over = h; down = p; }, on_click: { if (enabled) on_click(); })
+        if (icon.moving) {
+            SvgGlyph(icon: icon, size: small ? 16.0f : 20.0f, motion: motion,
+                     active: enabled && (over || ring) && !down, pressed: enabled && down)
+        }
+        node {
+            text(content: label, size: small ? 13.0f : 15.0f, weight: 500, wrap: .none,
+                 color: kind == ActionStyle::primary ? white_ink() : kind == ActionStyle::destructive ? Color(0.67,0.18,0.25,1) : midnight())
+        }
+    }
+}
+
+@View Rule {
+    node { layout(width: .fill, height: 1) paint(color: hairline()) }
+}

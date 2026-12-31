@@ -1,0 +1,35 @@
+import "std"
+import "action_menu.jmn"
+import cpp "menu_items.h"
+import cpp "clip_model.h"
+
+func edit_commands(readonly: Bool, secure: Bool, selected: Bool, nonempty: Bool, can_paste: Bool, daylight: Bool) -> lab::MenuItems {
+    lab::MenuItems items;
+    if (!readonly && !secure)
+        items.push_back({int(TextEditCommand::Cut),"剪切",lab::glyph_scissors(daylight),selected,0,-22,1.17f,"Ctrl + X"});
+    if (!secure)
+        items.push_back({int(TextEditCommand::Copy),"复制",lab::glyph_copy(daylight),selected,-2,10,1.17f,"Ctrl + C"});
+    if (!readonly)
+        items.push_back({int(TextEditCommand::Paste),"粘贴",lab::glyph_paste(daylight),can_paste,3,0,1.17f,"Ctrl + V"});
+    items.push_back({int(TextEditCommand::SelectAll),"全选",lab::glyph_select_all(daylight),nonempty,0,0,1.25f,"Ctrl + A"});
+    return items;
+}
+
+@View RelayEditMenu {
+    @Context daylight: Bool = false
+    let anchor_x: Float
+    let anchor_y: Float
+    let readonly: Bool
+    let secure: Bool
+    let selected: Bool
+    let nonempty: Bool
+    let clipboard_has_text: Bool
+    let closing: Bool
+    @Event on_dismiss: () -> Void
+    @Event on_command: (TextEditCommand) -> Void
+    @Event finished: () -> Void
+    ActionMenu(anchor_x: anchor_x, anchor_y: anchor_y, closing: closing,
+               items: edit_commands(readonly,secure,selected,nonempty,clipboard_has_text,daylight),
+               select_item: { (a) => on_command(TextEditCommand(a)); },
+               dismiss: { on_dismiss(); }, finished: { finished(); })
+}

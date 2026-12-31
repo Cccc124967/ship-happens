@@ -1,0 +1,12 @@
+* text=auto
+*.dll binary
+*.lib binary
+*.pdf binary
+*.mp4 binary
+*.png binary
+*.ico binary
+third_party/ffmpeg/** -text
+third_party/pdfium/** -text
+third_party/pdfium.sha256 text eol=lf
+*.gz binary
+third_party/nlohmann/** -text

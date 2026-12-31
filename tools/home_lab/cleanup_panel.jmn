@@ -1,0 +1,231 @@
+import "std"
+import "controls.jmn"
+import "../../ui/modal_sheet.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/svg_icon.jmn"
+import cpp "catalog.h"
+
+@View CleanupOption {
+    @Context daylight: Bool = false
+    let title: String
+    let count: Int
+    let checked: Bool
+    @Event toggle: () -> Void
+    @State ring: Bool = false
+    @State over: Bool = false
+    @State down: Bool = false
+    node {
+        layout(width: .fill, height: 44, pad_x: 14)
+        linear(axis: .horizontal, cross: .center, gap: 12)
+        paint(color: checked ? home_selection(daylight) : over ? home_hover(daylight) : home_bg(daylight), radius: 12)
+        border(color: ring || checked ? home_accent(daylight) : home_rule(daylight), width: ring ? 2 : 1, radius: 12)
+        layer(opacity: count>0 ? 1.f : 0.56f)
+        transition(background_color: lab_ease(140,0))
+        cursor(style: count>0 ? .hand : .arrow)
+        focus(enabled: count>0, on_state: { (f,v) => ring=f && v; })
+        input(enabled: count>0, on_state: { (h,p) => over=h; down=p && lab::animated(); },
+              on_click: { if (count>0) toggle(); })
+        node {
+            layout(width: 20, height: 20)
+            stack(h: .center, v: .center)
+            hit_test(policy: .none)
+            paint(color: checked ? home_accent(daylight) : home_surface(daylight), radius: 6)
+            border(color: checked ? home_accent(daylight) : home_muted(daylight), width: 1.5f, radius: 6)
+            transform(scale_x: down ? 0.88f : 1.f, scale_y: down ? 0.88f : 1.f)
+            transition(default_motion: lab_ease(140,0))
+            if (checked) { SvgGlyph(icon: lab::glyph_check(!daylight), size: 16.f) }
+        }
+        Text(content: title, color: home_ink(daylight), size: 15.f, weight: 600, wrap: .none)
+        node { layout(grow: 1) }
+        Text(content: std::to_string(count)+" 个", color: checked ? home_accent(daylight) : home_muted(daylight),
+             size: 14.f, weight: 600, wrap: .none)
+    }
+}
+
+@View CleanupProgress {
+    @Context daylight: Bool = false
+    let status: lab::CleanupStatus
+    let width: Float
+    @Event stop: () -> Void
+    @Event refresh: () -> Void
+    node {
+        layout(width: .fill, grow: 1, min_height: 0, pad_x: 16)
+        linear(axis: .vertical, cross: .center, main: .center, gap: 16)
+        SvgGlyph(icon: status.phase==lab::CleanupStatus::running ? lab::glyph_trash(daylight) :
+                 status.phase==lab::CleanupStatus::finished || status.phase==lab::CleanupStatus::failed ?
+                 lab::glyph_details(daylight) : lab::glyph_files(daylight), size: 34.f)
+        Text(content: status.phase==lab::CleanupStatus::running ? (status.stopping ? "正在停止清除…" : "正在清除云端文件…") :
+                      status.phase==lab::CleanupStatus::finished ? "清除结果" :
+                      status.phase==lab::CleanupStatus::failed ? "读取文件失败" : "正在统计云端文件…",
+             size: 17.f, weight: 600, color: home_ink(daylight))
+        if (status.phase==lab::CleanupStatus::loading) {
+            LabAction(icon: lab::glyph_close(daylight), title: status.stopping ? "正在停止" : "停止统计",
+                      selected: true, enabled: !status.stopping, tilt: 24, lift: 0, on_click: { stop(); })
+        } else if (status.phase==lab::CleanupStatus::running) {
+            Text(content: "已处理 "+std::to_string(status.processed)+" / "+std::to_string(status.total)+" 个文件",
+                 color: home_ink(daylight), size: 14.f)
+            node {
+                layout(width: width-96.f, height: 5)
+                paint(color: home_rule(daylight), radius: 3)
+                node {
+                    layout(width: .fill, height: .fill)
+                    paint(color: home_accent(daylight), radius: 3)
+                    transform(scale_x: std::clamp(float(status.processed)/std::max(1,status.total),0.f,1.f), pivot_x: 0.f)
+                    transition(scale_x: lab_ease(140,0))
+                }
+            }
+            Text(content: "停止后，已清除的文件仍无法恢复。", color: home_muted(daylight), size: 13.f)
+            LabAction(icon: lab::glyph_close(daylight), title: status.stopping ? "正在停止" : "停止后续清除",
+                      selected: true, enabled: !status.stopping, tilt: 24, lift: 0, on_click: { stop(); })
+        } else if (status.phase==lab::CleanupStatus::finished || status.phase==lab::CleanupStatus::failed) {
+            Text(content: status.message, size: 14.f, wrap: .word,
+                 color: status.phase==lab::CleanupStatus::failed ? home_danger(daylight) : home_ink(daylight))
+            LabAction(icon: lab::glyph_reset(daylight), title: status.phase==lab::CleanupStatus::failed ? "重试" : "重新统计",
+                      selected: true, tilt: -35, lift: 0, on_click: { refresh(); })
+        }
+    }
+}
+
+@View CleanupWarning {
+    @Context daylight: Bool = false
+    let width: Float
+    let mask: Int
+    let reviewed: lab::CleanupStatus
+    let softness: Float
+    let shown: Bool
+    let closing: Bool
+    let valid: Bool
+    @Event present: () -> Void
+    @Event finish: (Bool) -> Void
+    RelaySheet(width: std::min(width,398.f), pad: 22, gap: 14, surface: home_surface(daylight), outline: home_rule(daylight),
+               softness: softness, ready: shown, closing: closing, blocked: false,
+               present: { present(); }, cancel: { finish(false); }) {
+        Text(content: "确认清除 "+std::to_string(reviewed.selected(mask))+" 个云端文件？",
+             color: home_ink(daylight), weight: 700, size: 19.f, wrap: .word)
+        node {
+            layout(width: .fill, pad: 13)
+            linear(axis: .vertical, cross: .stretch, gap: 6)
+            paint(color: home_bg(daylight), radius: 12)
+            Text(content: "当前账号的所有目录", size: 13.f, color: home_muted(daylight))
+            Text(content: reviewed.range(mask), size: 15.f, weight: 600, color: home_ink(daylight), wrap: .word)
+            if (mask==8) {
+                Text(content: "含永久文件 "+std::to_string(reviewed.permanent)+" 个，保留期未知的旧文件 "+std::to_string(reviewed.unknown)+" 个。",
+                     color: home_warning(daylight), size: 13.f, wrap: .word)
+            }
+        }
+        Text(content: "清除后无法恢复，分享和公开链接将失效。", size: 14.f, weight: 600, color: home_danger(daylight))
+        Text(content: "本地已下载的副本不受影响。", size: 14.f, color: home_muted(daylight))
+        if (!valid) {
+            Text(content: "文件统计已变化，请取消后重新确认。", color: home_warning(daylight), size: 13.f)
+        }
+        node {
+            layout(width: .fill, height: 40)
+            linear(axis: .horizontal, cross: .center, main: .end, gap: 10)
+            LabAction(icon: lab::glyph_close(daylight), title: "取消", selected: true, tilt: 24, lift: 0,
+                      focus_request: shown ? 1 : 0, on_click: { finish(false); })
+            LabAction(icon: lab::glyph_trash(daylight), title: "确认清除", danger: true, tilt: 14,
+                      enabled: shown && !closing && valid, on_click: { finish(true); })
+        }
+    }
+}
+
+@View CleanupPanel {
+    @Context daylight: Bool = false
+    let width: Float
+    let status: lab::CleanupStatus
+    @Event back: () -> Void
+    @Event refresh: () -> Void
+    @Event submit: (Int) -> Void
+    @Event stop: () -> Void
+    @Event protect: (Bool) -> Void
+    @State mask: Int = 0
+    @State reviewed: lab::CleanupStatus
+    @State confirming: Bool = false
+    @State shown: Bool = false
+    @State softness: Float = 0.f
+    @State answer: Int = -1
+    node {
+        layout(width: width, height: 400)
+        stack(h: .center, v: .center)
+        // Retain the modal focus trap through the animation. Release the
+        // parent only on the next tick, after the inner portal has gone.
+        timer(enabled: confirming && answer>=0, delay_ms: sheet_unmount_delay(), on_timeout: {
+            confirming=false; shown=false;
+        })
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: !confirming && answer>=0, on_timeout: {
+                const bool approved=answer==1 && status.phase==lab::CleanupStatus::ready &&
+                                    status==reviewed && status.selected(mask)>0;
+                answer=-1;
+                protect(false);
+                if (approved) {
+                    const int selected=mask;
+                    mask=0;
+                    submit(selected);
+                }
+            })
+        }
+        SheetZoom(presented: shown && answer<0, changed: { (v) => softness=v; }) {
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .vertical, cross: .stretch, gap: 10)
+                node {
+                    layout(width: .fill, height: 36)
+                    linear(axis: .horizontal, cross: .center, gap: 10)
+                    LabAction(icon: lab::glyph_back(daylight), hint: "返回存储空间", small: true, lift: 0, selected: true,
+                              enabled: status.phase!=lab::CleanupStatus::loading && status.phase!=lab::CleanupStatus::running,
+                              on_click: { if (!confirming && answer<0) back(); })
+                    Text(content: "一键清除", size: 20.f, weight: 700, color: home_ink(daylight))
+                    node { layout(grow: 1) }
+                    if (status.phase==lab::CleanupStatus::ready) {
+                        LabAction(icon: lab::glyph_reset(daylight), hint: "重新统计文件", small: true, tilt: -35, lift: 0,
+                                  on_click: { if (!confirming && answer<0) { mask=0; refresh(); } })
+                    }
+                }
+                if (status.phase==lab::CleanupStatus::ready) {
+                    node {
+                        layout(width: .fill, grow: 1, min_height: 0)
+                        linear(axis: .vertical, cross: .stretch, gap: 8)
+                        Text(content: "按上传时的保留期多选，适用于当前账号的所有目录。", color: home_muted(daylight), size: 13.f)
+                        for (bit in std::array{1,2,4}) key(bit) {
+                            CleanupOption(title: bit==1 ? "24 小时" : bit==2 ? "7 天" : "30 天",
+                                          count: status.count(bit), checked: (mask & bit)!=0,
+                                          toggle: { if (!confirming && answer<0) mask=status.toggle(mask,bit); })
+                        }
+                        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+                        CleanupOption(title: "全部文件（含永久）", count: status.count(8), checked: mask==8,
+                                      toggle: { if (!confirming && answer<0) mask=status.toggle(mask,8); })
+                        Text(content: status.count(8)==0 ? "当前账号没有可清除的云端文件。" : status.unknown>0 ?
+                             "仅「全部文件」包含 "+std::to_string(status.permanent)+" 个永久文件和 "+std::to_string(status.unknown)+" 个保留期未知的旧文件。" :
+                             "仅「全部文件」包含永久文件（"+std::to_string(status.permanent)+" 个）。",
+                             color: mask==8 ? home_warning(daylight) : home_muted(daylight), size: 13.f, wrap: .word)
+                        node { layout(grow: 1) }
+                        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+                        node {
+                            layout(width: .fill, height: 40)
+                            linear(axis: .horizontal, cross: .center)
+                            Text(content: "已选 "+std::to_string(status.selected(mask))+" 个文件", color: home_ink(daylight),
+                                 size: 15.f, weight: 600, wrap: .none)
+                            node { layout(grow: 1) }
+                            LabAction(icon: lab::glyph_trash(daylight), title: "清除所选", danger: true, tilt: 14,
+                                      enabled: mask!=0 && status.selected(mask)>0, on_click: {
+                                          if (confirming || answer>=0 || status.phase!=lab::CleanupStatus::ready ||
+                                              status.selected(mask)<=0) return;
+                                          reviewed=status; confirming=true; protect(true);
+                                      })
+                        }
+                    }
+                } else {
+                    CleanupProgress(width: width, status: status, stop: { stop(); },
+                                    refresh: { mask=0; refresh(); })
+                }
+            }
+        }
+        if (confirming) {
+            CleanupWarning(width: width, mask: mask, reviewed: reviewed, softness: softness, shown: shown,
+                           closing: answer>=0, valid: status==reviewed, present: { shown=true; },
+                           finish: { (ok) => if (answer<0) answer=ok ? 1 : 0; })
+        }
+    }
+}

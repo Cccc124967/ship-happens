@@ -1,0 +1,117 @@
+import "std"
+import "./file_viewer.jmn"
+import "./modal_sheet.jmn"
+import "../tools/home_lab/browser.jmn"
+import "../tools/home_lab/account.jmn"
+import "../tools/home_lab/movie.jmn"
+import "../tools/home_lab/settings.jmn"
+import "../tools/home_lab/quick_preview.jmn"
+import "../tools/home_lab/remote_overlay.jmn"
+import cpp "movie_host.h"
+import cpp "reader.h"
+import cpp "pdf_source.h"
+import cpp "music_source.h"
+import cpp "playback_session.h"
+import cpp "home_screen.h"
+
+@View MainPage {
+    let data: lab::Library
+    let frame: lab::HomeScreen
+    @Event minimize: (rehearsal::Playback) -> Void
+    let stage: Int
+    let home: Bool
+    let blur: Float
+    let dismissing: Bool
+    let song: music::Source
+    let pdf: relaypdf::Source
+    @Event act: (Int,Int) -> Void
+    @Event create: (String) -> Void
+    @Event search: (String) -> Void
+    @Event zoom: (Bool) -> Void
+    @Event route_movie: (Int) -> Void
+    @Event present: () -> Void
+    @Event fold_overlay: (Bool) -> Void
+    @Event close_quick: () -> Void
+    @Event sign_out: () -> Void
+    @Event apply: (lab::Preferences) -> Void
+    @Event expand: (Float) -> Void
+    @Event closed: () -> Void
+    @State pending_action: Int = -1
+    @State pending_id: Int = 0
+    @State pending_folder: String = ""
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        // Preserve the live form and its focus until the backdrop returns.
+        // Saving a file or opening a second sheet must wait for that frame.
+        timer(enabled: pending_action>=0, delay_ms: sheet_unmount_delay(), on_timeout: {
+            const int command=pending_action;
+            pending_action=-1; fold_overlay(false);
+            if (data.modal==lab::none) return;
+            if (command==lab::make_folder) { create(pending_folder); pending_folder.clear(); }
+            else act(command,pending_id);
+        })
+        node {
+            layout(width: .fill, height: frame.height-224.f*(1.f-frame.photo), pad_x: lab_margin(frame.width)*(1.f-frame.photo))
+            stack(h: .start, v: .start)
+            layer(opacity: 1.f-std::max(frame.cinema,frame.viewer_progress))
+            transform(translate_x: -36.f*frame.cinema, scale_x: 1.f-std::max(frame.cinema,frame.viewer_progress)*0.045f,
+                      scale_y: 1.f-std::max(frame.cinema,frame.viewer_progress)*0.045f)
+            hit_test(policy: !song.empty() || !pdf.empty() || frame.expanded || frame.cinema > 0 || frame.returning || stage == lab::returning_movie ? .none : .passthrough)
+            input(enabled: song.empty() && pdf.empty() && !frame.expanded && frame.cinema == 0 && !frame.returning && stage != lab::returning_movie)
+            BrowserBody(data: data, photo: frame.photo, edge: lab_margin(frame.width), width: frame.width-2*lab_margin(frame.width), height: frame.height-224.f, side: shelf_width(frame.width,frame.height),
+                        act: { (a,i) => act(a,i); }, search: { (v) => search(v); })
+        }
+        for (show in std::array{stage != lab::stopped && lab::movie_selected(data) && home}) key(show) {
+            if (show) {
+                HomeMovie(stage: stage, expanded: frame.expanded, progress: frame.cinema,
+                          shortcuts: data.modal == lab::none ? data.nav_request+1 : 0,
+                          box: movie_bounds(frame.width,frame.height,data.page,frame.cinema),
+                          zoom: { (v) => zoom(v); },
+                          route_movie: { (v) => route_movie(v); })
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill, pad_x: lab_margin(frame.width))
+            stack(h: .start, v: .start)
+            hit_test(policy: data.immersive || frame.photo > 0 || frame.expanded || !song.empty() || !pdf.empty() ? .none : .passthrough)
+            layer(opacity: 1.f-frame.expansion())
+            for (drop in std::array{data.drag_download_serial}) key(drop) {
+                if (drop>0) { DragDownloadNote(count: data.drag_download_count) }
+            }
+            for (visit in std::array{data.serial}) key(visit) {
+                if (!data.notice.empty()) {
+                    TransferNote(data: data, cancel: {})
+                }
+            }
+            for (popup in std::array{data.modal}) key(popup) {
+                if (popup == lab::preferences) {
+                    SettingsModal(operations_busy: data.syncing || data.busy(), quota: quota_snapshot(data.quota_epoch), initial: data.prefs, softness: blur, start: data.settings_page, width: std::min(frame.width-32.0f,508.0f), closing: dismissing,
+                                  cleanup: data.cleanup, manage: { (command,arg) => act(command,arg); },
+                                  present: { present(); }, sign_out: { sign_out(); },
+                                  cancel: { apply(data.prefs); }, apply: { (p,revert) => apply(p); })
+                } else if (popup == lab::quick_view) {
+                    QuickPreview(data: data, id: data.target, width: frame.width, height: frame.height, softness: blur, closing: dismissing,
+                                 act: { (a,i) => act(a,i); }, present: { present(); }, close: { close_quick(); })
+                } else if (popup != lab::none) {
+                    RemoteOverlay(data: data, h: frame.height-224.0f, id: data.target, closing: pending_action>=0,
+                                  sidebar: shelf_width(frame.width,frame.height)>0,
+                                  create: { (name) =>
+                                      if (pending_action>=0) return;
+                                      pending_folder=name; pending_action=lab::make_folder; fold_overlay(true);
+                                  }, act: { (a,i) =>
+                                      if (pending_action>=0) return;
+                                      if (a==lab::tag_order || a==lab::tag_scrolled ||
+                                          a==lab::pause_transfer || a==lab::resume_transfer || a==lab::retry_transfer ||
+                                          a==lab::cancel_transfer || a==lab::clear_failures) {
+                                          act(a,i); return;
+                                      }
+                                      pending_action=a; pending_id=i; fold_overlay(true);
+                                  })
+                }
+            }
+        }
+        FileViewer(song: song, pdf: pdf, background_music: data.prefs.background_music,
+                   minimize: { (p) => minimize(p); }, reduced: !lab::animated(), expand: { (v) => expand(v); }, closed: { closed(); })
+    }
+}

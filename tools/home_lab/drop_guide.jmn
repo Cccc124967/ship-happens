@@ -1,0 +1,128 @@
+import "std"
+import "controls.jmn"
+import "sheet_strip.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+import cpp "window_chrome.h"
+import cpp "home_drop.h"
+import cpp "relay_icons.h"
+
+// Register only on the browsing surface. OLE delivers enter/leave/drop, so
+// there is no idle timer, global mouse hook or need to take focus from Explorer.
+@View HomeDropInput {
+    let receiving: Bool
+    @State listener: station::home_drop::Link
+    @Event deliver: (station::home_drop::Event) -> Void
+    node {
+        layout(width: 0, height: 0)
+        hit_test(policy: .none)
+        timer(enabled: receiving != bool(listener), restart: receiving ? 1 : 0, on_timeout: {
+            if (!receiving) {
+                listener.reset();
+                deliver(station::home_drop::Event{});
+            } else if (auto* owner=station::native_window(window)) {
+                listener=station::home_drop::listen(owner->native_window(),
+                    ::jmn::dsl_runtime::bind_view_callback(*this,[this](station::home_drop::Event e){
+                        station::request_frame(window);
+                        deliver(std::move(e));
+                    }), [](float y) { return orgcat::target_at(y); });
+            }
+        })
+    }
+}
+
+@View DropEmblem {
+    @State phase: Int = lab::animated() ? 1 : 0
+    node {
+        layout(width: 106, height: 106)
+        stack(h: .center, v: .center)
+        paint(color: Color(0.76,1,0.55,0.08), radius: 36)
+        border(color: Color(0.76,1,0.55,0.24), width: 1, radius: 36)
+        timer(enabled: phase>0, restart: phase, delay_ms: phase==1 ? 80 : phase==2 ? 160 : 240,
+              on_timeout: { phase=phase==3 ? 0 : phase+1; })
+        node {
+            layout(width: 82, height: 82)
+            stack(h: .center, v: .center)
+            paint(color: signal(), radius: 26)
+            shadow(color: Color(0.63,1,0.42,0.18), radius: 26, blur: 24, offset_y: 5)
+            Image(source: station::icons::upload().fixed, width: 43, height: 43, fit: .contain)
+            node {
+                layout(width: 43, height: 43)
+                image(source: station::icons::upload().moving, fit: .contain)
+                transform(translate_y: phase==1 ? 3.f : phase==2 ? -8.f : 0.f)
+                transition(translate_y: TweenSpec::bezier(phase==1 ? .08 : phase==2 ? .16 : .24,.2f,0,.18f,1))
+            }
+        }
+    }
+}
+
+@View DropMask {
+    let active: Bool
+    let destination: String
+    let hint: String
+    @State ready: Bool = !lab::animated()
+    @Event dismiss: () -> Void
+    node {
+        popover(attach: .window, kind: .modal, on_dismiss: { dismiss(); })
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        layer(opacity: active && ready ? 1.f : 0.f)
+        transition(opacity: lab_ease(active ? 160 : 140,0))
+        timer(enabled: !ready && active, on_timeout: { ready=true; })
+        node {
+            layout(width: .fill, height: .fill)
+            backdrop_filter(effects: [Blur(7)], sampling: .live)
+            hit_test(policy: .none)
+        }
+        node {
+            layout(width: .fill, height: .fill, pad: 15)
+            paint(color: Color(0.025,0.035,0.095,0.78))
+            node {
+                layout(width: .fill, height: .fill)
+                border(color: Color(0.76,1,0.55,0.6), width: 1.5, radius: 23)
+            }
+        }
+        node {
+            layout(max_width: 374)
+            linear(axis: .vertical, cross: .center, gap: 12)
+            transform(scale_x: active && ready ? 1.f : .88f, scale_y: active && ready ? 1.f : .88f,
+                      translate_y: active && ready ? 0.f : 12.f)
+            transition(default_motion: active && lab::motion_mode==0 ? MotionSpec(SpringSpec::snappy()) : MotionSpec(lab_ease(160,0)))
+            DropEmblem()
+            Text(content: "松开以上传文件或文件夹", size: 25.f, weight: 700, color: white_ink(), wrap: .none)
+            Text(content: destination, size: 16.f, weight: 600, color: signal(), max_lines: 1, overflow: .ellipsis, wrap: .none)
+            Text(content: hint, size: 14.f, color: dark_muted(), wrap: .none)
+        }
+    }
+}
+
+@View HomeDropGuide {
+    let receiving: Bool
+    let destination: Int
+    let prefs: lab::Preferences
+    @Event aiming: (Float) -> Void
+    @Event dropped: (station::home_drop::Event) -> Void
+    @State hovering: Bool = false
+    @State mounted: Bool = false
+    node {
+        layout(width: 0, height: 0)
+        timer(enabled: mounted && (!hovering || !receiving), delay_ms: lab::duration(150), on_timeout: {
+            hovering=false; mounted=false;
+        })
+        HomeDropInput(receiving: receiving, deliver: { (e) =>
+            aiming(receiving && e.hovering && e.tag.sidebar() ? e.tag.y : -1.f);
+            hovering=receiving && e.hovering && !e.tag.sidebar();
+            if (hovering) mounted=true;
+            if (receiving && !e.paths.empty()) dropped(e);
+        })
+        for (visible in std::array{mounted}) key(visible) {
+            if (visible) {
+                DropMask(active: hovering && receiving, destination: lab::directory_path(destination),
+                         hint: prefs.ask_retention ? "松开后选择保存时间  ·  移出窗口取消" :
+                               std::string("松开直接上传  ·  ")+(prefs.retention==3 ? std::string("永久保存") :
+                               std::string("保存 ")+sheet_label(SheetGroup::retention,prefs.retention))+"  ·  移出窗口取消",
+                         dismiss: { hovering=false; })
+            }
+        }
+    }
+}

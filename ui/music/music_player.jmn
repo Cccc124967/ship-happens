@@ -1,0 +1,328 @@
+import "std"
+import cpp "window_chrome.h"
+import "../viewer_frame.jmn"
+import "../station_style.jmn"
+import "player_frame.jmn"
+import "album_cover.jmn"
+import "lyrics.jmn"
+import "music_controls.jmn"
+import "../../tools/cover_lab/controls.jmn"
+import "../../tools/video_lab/controls.jmn"
+import cpp "../../tools/cover_lab/catalog.h"
+import cpp "playback_session.h"
+import cpp "music_source.h"
+import cpp "lyric_input.h"
+
+@View LyricSleeve {
+    let side: Float
+    let active: Bool
+    let title: String
+    let artist: String
+    let local: Bool
+    let vocal: Bool
+    @Event skip: () -> Void
+    let demo: Bool
+    let examples: Bool
+    let remote: Bool
+    let chapter: Int
+    let timed: Bool
+    @Event example: (Int) -> Void
+    let mode: Int
+    let playing: Bool
+    let time: Float
+    @Event wake: () -> Void
+    @Event toggle: () -> Void
+    node {
+        linear(axis: .vertical, cross: .center)
+        hit_test(policy: .passthrough)
+        AlbumCover(art: covers::art(0), style: mode, side: side, active: active, playing: playing, reduced: covers::reduced(),
+                   toggle: { toggle(); }, wake: { wake(); })
+        node {
+            layout(width: std::max(side,164.f), height: 68)
+            linear(axis: .horizontal, cross: .center)
+            hit_test(policy: .none)
+            node {
+                layout(grow: 1, min_width: 0, margin_right: 8)
+                linear(axis: .vertical, gap: 3, cross: .stretch)
+                Text(content: title, wrap: .none, max_lines: 1, overflow: .ellipsis, size: std::clamp(side*.088f,20.f,34.f), weight: 700, color: white_ink())
+                Text(content: demo ? "什么寄吧 · 原创示例词" : remote ? "文件中转站" : local ? artist.empty() ? "本地音乐" : artist : timed ? "本地歌词  ·  逐字" : "本地歌词  ·  逐行", size: std::clamp(side*.052f,13.f,18.f), color: pearl(.68f), wrap: .none, max_lines: 1, overflow: .ellipsis)
+            }
+            node {
+                layout(height: 24)
+                linear(axis: .horizontal, cross: .center, gap: 3)
+                for (i in std::array{0,1,2,3,4}) key(i) {
+                    node {
+                        layout(width: 3, height: 20)
+                        paint(color: signal(), radius: 1.5f)
+                        transform(scale_y: playing && !covers::reduced() ? rehearsal::meter(time,i)/20.f : .2f)
+                        transition(scale_y: TweenSpec::ease_out(.075f))
+                    }
+                }
+            }
+        }
+        if (demo && examples) {
+            PlayerSurface(width: 224, height: 44, radius: 16) {
+                Row(gap: 4) {
+                    for (i in std::array{0,1,2,3}) key(i) {
+                        Tool(label: rehearsal::languages[i], span: 50, active: chapter == i,
+                             hint: rehearsal::languages[i]+"长句", click: { example(i); })
+                    }
+                }
+            }
+        } else if (vocal) {
+            PlayerSurface(width: 216, height: 44, radius: 16) {
+                Row(gap: 5) {
+                    Tool(label: "跳到主唱", span: 96, active: true, hint: "定位到第一句   V", click: { skip(); })
+                    DividerLine()
+                    Tool(label: "示例歌词", span: 96, hint: "返回暮色航线，按 L 再次打开本曲", click: { example(0); })
+                }
+            }
+        } else if (examples) {
+            PlayerSurface(width: 140, height: 44, radius: 16) {
+                Tool(label: "返回示例歌词", span: 124, hint: "暮色航线", click: { example(0); })
+            }
+        }
+    }
+}
+
+func stage_motion() -> TweenSpec {
+    if (covers::reduced()) return TweenSpec::linear(0);
+    return TweenSpec::bezier(.50f,.18f,0.f,.24f,1.f);
+}
+
+@View LyricStage {
+    let width: Float
+    let height: Float
+    let presentation: Int
+    let mode: Int
+    let player: rehearsal::Playback
+    let karaoke: Bool
+    let dual: Bool
+    let soft: Bool
+    @State stage: music::Stage
+    @Event toggle: () -> Void
+    @Event example: (Int) -> Void
+    @Event seek: (Float) -> Void
+    @Event wake: () -> Void
+    node {
+        layout(width: .fill, height: .fill, pad_top: music::Stage::top, pad_bottom: music::Stage::bottom)
+        stack(h: .center, v: .center)
+        hit_test(policy: .passthrough)
+        // Animate normalized weights only. Resizing the window must never
+        // tween the coordinates, remount a lyric line or seek the audio.
+        node {
+            layout(width: presentation == 0 ? 100 : 0, height: presentation == 2 ? 100 : 0,
+                   on_resize: { (w,h) => stage.sample(w,h); })
+            hit_test(policy: .none)
+            transition(width: stage_motion(), height: stage_motion())
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .center, v: .center)
+            hit_test(policy: presentation != 2 && stage.settled(presentation) ? .passthrough : .none)
+            transform(translate_x: stage.cover_x(width), scale_x: 1.f-.10f*stage.lyrics, scale_y: 1.f-.10f*stage.lyrics)
+            layer(opacity: stage.cover_alpha())
+            LyricSleeve(side: stage.cover_size(width,height), active: stage.cover_alpha() > 0.f,
+                        mode: mode, playing: player.playing,
+                        title: player.title, demo: player.demo, examples: player.examples, remote: player.remote, artist: player.artist, local: player.local(),
+                        chapter: player.chapter(), vocal: player.vocal >= 0.f,
+                        skip: { seek(player.vocal); },
+                        timed: player.cue()>=0 && !player.sheet.at(player.cue()).words.empty(),
+                        example: { (i) => example(i); },
+                        time: player.seconds, toggle: { toggle(); },
+                        wake: { wake(); })
+        }
+        node {
+            layout(width: width*.485f, height: music::Stage::height(height))
+            stack(h: .center, v: .center)
+            hit_test(policy: presentation != 0 && stage.settled(presentation) ? .passthrough : .none)
+            transform(translate_x: stage.lyric_x(width), scale_x: 1.f-.10f*stage.cover, scale_y: 1.f-.10f*stage.cover)
+            layer(opacity: stage.lyric_alpha())
+            if (player.sheet.size()==0) {
+                node {
+                    layout(width: width*.485f, height: music::Stage::height(height))
+                    linear(axis: .vertical, main: .center, cross: .start, gap: 12)
+                    Text(content: "暂无歌词", size: 30.f, weight: 700, color: white_ink())
+                    Text(content: player.remote ? "在同一目录上传同名 LRC 后重新打开" : "放入同名 LRC 后重新打开", size: 15.f, color: pearl(.68f), wrap: .word)
+                }
+            } else {
+                for (version in std::array{player.generation}) key(version) {
+                    LyricPane(sheet: player.sheet, current: player.cue(), seconds: player.seconds, centered: 1.f-stage.split(), karaoke: karaoke,
+                              width: width*.485f, height: music::Stage::height(height),
+                              dual: player.translated && dual, soft: soft, reduced: covers::reduced(), dragging: player.dragging,
+                              seek_revision: player.revision, seek: { (t) => seek(t); },
+                              wake: { wake(); })
+                }
+            }
+        }
+    }
+}
+
+@View MusicPlayer {
+    let source: music::Source
+    let embedded: Bool = false
+    let closing: Bool = false
+    @Event leave: (rehearsal::Playback) -> Void
+    @State width: Float = 1160.f
+    @State height: Float = 780.f
+    @State player: rehearsal::Playback
+    @State poll: Int = 0
+    @State dropping: Bool = false
+    @State ready: Bool = false
+    @State focus_request: Int = 1
+    @State idle: Bool = false
+    @State activity: Int = 0
+    @State options: Bool = false
+    @State adjusting: Bool = false
+    node {
+        layout(width: .fill, height: .fill, on_resize: { (w,h) => width = w; height = h; idle = false; ++activity; })
+        stack(h: .center, v: .center)
+        paint(color: midnight())
+        focus(tab_index: -1, request: ready ? focus_request : 0)
+        timer(enabled: !ready && !closing, on_timeout: { player.start(source); ready = true; })
+        keyboard(text_input: false, on_key: { (ev) =>
+            if (closing || !ev.pressed || ev.modifiers != PointerModifiers::None) return false;
+            if (ev.repeated) return true;
+            using K = ::saya::Key;
+            const auto key = ev.key;
+            idle = false; ++activity;
+            if (key == K::Escape && options) options = false;
+            else if (key == K::P) options = !options;
+            else if (key == K::Space) player.toggle();
+            else if (key == K::Left || key == K::Right) player.step(key == K::Left ? -1 : 1);
+            else if (key == K::Home) player.seek(0);
+            else if (key == K::O) { options = false; rehearsal::pick_lyrics(); }
+            else if (key == K::M && player.local()) player.mute();
+            else if (key == K::Up && player.local()) player.gain(player.volume+.05f);
+            else if (key == K::Down && player.local()) player.gain(player.volume-.05f);
+            else if (key == K::V && player.vocal >= 0) player.seek(player.vocal);
+            else if (key == K::L && source.demo) player.start(music::demo_source());
+            else if (key == K::W && player.timed) player.karaoke = !player.karaoke;
+            else if (key == K::T && player.translated) player.dual = !player.dual;
+            else if (key == K::B) player.soft = !player.soft;
+            else if (key == K::C) player.presentation = player.presentation == 0 ? 2 : 0;
+            else if (key == K::Num1 || key == K::Num2 || key == K::Num3) {
+                player.mode = int(key)-int(K::Num1);
+                if (player.presentation == 2) player.presentation = 1;
+            }
+            else if (key == K::F) {
+                station::toggle_fullscreen(window);
+            } else if (key == K::Escape && station::fullscreen_active(window)) station::leave_fullscreen(window);
+            else if (key == K::Escape && embedded) leave(player);
+            else return false;
+            return true;
+        })
+        MusicPlayerFrame {
+            node {
+                layout(width: .fill, height: .fill)
+                image(source: covers::light(0), fit: .fill, radius: 0)
+                hit_test(policy: .opaque)
+                pointer(on_event: { (ev) =>
+                    if (ev.phase == PointerPhase::Move || ev.phase == PointerPhase::Down) { idle = false; ++activity; }
+                })
+                timer(enabled: !idle && !options && !player.dragging && !adjusting && !dropping,
+                      restart: activity, delay_ms: 3000, on_timeout: { idle = true; })
+            }
+            node {
+                layout(width: 0, height: 0)
+                timer(enabled: ready && !closing, restart: poll, delay_ms: 100, on_timeout: {
+                    const bool choosing = rehearsal::picker_open();
+                    const auto path = rehearsal::poll_lyrics();
+                    // Windows returns focus to the host, not to the JMN node.
+                    // Restore keyboard shortcuts on selection and cancel alike.
+                    if (choosing && !rehearsal::picker_open()) {
+                        ++focus_request;
+                        idle = false;
+                        ++activity;
+                    }
+                    dropping = rehearsal::drag_hovered();
+                    if (!path.empty()) { options = false; player.load(path); idle = false; ++activity; }
+                    else if (!player.playing || player.dragging) player.poll_audio();
+                    ++poll;
+                })
+            }
+            node {
+                layout(width: 0, height: 0)
+                timer(enabled: !closing && player.playing && !player.dragging, restart: player.tick, delay_ms: 14,
+                      on_timeout: { player.advance(); })
+            }
+            LyricStage(width: width, height: height, presentation: player.presentation, mode: player.mode, player: player,
+                       karaoke: player.karaoke, dual: player.dual, soft: player.soft,
+                       toggle: { player.toggle(); idle = false; ++activity; },
+                       example: { (i) => player.example(i); idle = false; ++activity; },
+                       seek: { (t) => player.seek(t); idle = false; ++activity; },
+                       wake: { idle = false; ++activity; })
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .vertical, cross: .stretch)
+                hit_test(policy: idle ? .none : .passthrough)
+                hover_within(on_change: { (h) => if (!idle) ++activity; })
+                pointer(on_event: { (ev) =>
+                    if (ev.phase == PointerPhase::Move || ev.phase == PointerPhase::Down) ++activity;
+                })
+                node {
+                    layout(width: .fill, height: music::Stage::top)
+                    stack(h: .center, v: .start)
+                    transform(translate_y: idle ? -music::Stage::top : 0.f)
+                    transition(translate_y: player_edge_motion())
+                    LabHeader(title: embedded ? "音乐播放器" : "歌词实验室", subtitle: player.status(),
+                              width: width, mode: player.mode, show_picker: false, embedded: embedded,
+                              back: { leave(player); })
+                }
+                node { layout(grow: 1) hit_test(policy: .none) }
+                node {
+                    layout(width: .fill, height: 116)
+                    stack(h: .center, v: .center)
+                    PlaybackBar(awake: !idle, bottom_extent: 116.f) {
+                        Row(gap: music::Dock::gap) {
+                            LyricDock(width: music::Dock::transport(width), player: player, opened: options,
+                                      options: { options = true; ++activity; },
+                                      mute: { player.mute(); ++activity; }, gain: { (v) => player.gain(v); ++activity; },
+                                      adjusting: { (v) => adjusting = v; ++activity; },
+                                      toggle: { player.toggle(); ++activity; }, step: { (d) => player.step(d); ++activity; },
+                                      grab: { (v) => player.hold(v); ++activity; }, seek: { (t) => player.seek(t); ++activity; })
+                            MusicSelectors(width: width, mode: player.mode, presentation: player.presentation,
+                                           style: { (v) => player.mode = v; if (player.presentation == 2) player.presentation = 1; ++activity; },
+                                           present: { (v) => player.presentation = v; ++activity; })
+                        }
+                    }
+                }
+            }
+            MusicOptions(width: width, opened: options, translated: player.translated, dual: player.dual, timed: player.timed,
+                         karaoke: player.karaoke, soft: player.soft, close: { options = false; ++activity; },
+                         translate: { player.dual = !player.dual; }, words: { player.karaoke = !player.karaoke; }, blur: { player.soft = !player.soft; },
+                         pick: { options = false; ++activity; rehearsal::pick_lyrics(); })
+            if (dropping || !player.problem.empty()) {
+                node {
+                    layout(width: 390, height: 52)
+                    stack(h: .center, v: .center)
+                    hit_test(policy: .none)
+                    paint(color: panel_ink(), radius: 18)
+                    timer(enabled: !dropping, delay_ms: 3300, on_timeout: { player.problem.clear(); })
+                    Text(content: dropping ? "松开以打开本地音乐或歌词" : player.problem, size: 16.f, color: white_ink())
+                }
+            }
+        }
+    }
+}
+
+
+// The player stays inside HomeFrame.content. Give the two home bars and
+// the player a single clock; the account's file table stays mounted below.
+@View MusicOverlay {
+    let source: music::Source
+    let background_music: Bool = false
+    @Event minimize: (rehearsal::Playback) -> Void
+    @Event expand: (Float) -> Void
+    @Event closed: () -> Void
+    @State closing: Bool = false
+    ViewerFrame(closing: closing, reduced: covers::reduced(), expand: { (v) => expand(v); }, closed: { closed(); }) {
+        MusicPlayer(source: source, embedded: true, closing: closing, leave: { (p) =>
+            if (closing) return;
+            closing = true;
+            if (p.to_background(background_music)) minimize(p);
+            station::leave_fullscreen(window);
+            rehearsal::close_input();
+        })
+    }
+}

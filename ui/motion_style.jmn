@@ -1,0 +1,25 @@
+import "std"
+
+// Relay timing in milliseconds. TweenSpec takes seconds.
+func hover_delay_ms() -> Int { return 500; }
+func action_icon_ms() -> Int { return 480; }
+func item_stagger_ms() -> Int { return 45; }
+func rail_glide_ms() -> Int { return 165; }
+func rail_drag_ms() -> Int { return 35; }
+
+func sort_enter_ms() -> Int { return 250; }
+func sort_stagger_ms() -> Int { return 9; }
+func art_fade_ms() -> Int { return 155; }
+func sheet_open_ms() -> Int { return 390; }
+func sheet_close_ms() -> Int { return 300; }
+func sheet_fade_in_ms() -> Int { return 175; }
+func sheet_fade_out_ms() -> Int { return 205; }
+
+func sheet_curve(seconds: Float) -> TweenSpec {
+    return TweenSpec::bezier(seconds,0.14f,0.0f,0.22f,1.0f);
+}
+
+func rail_response(tension: Float) -> MotionSpec {
+    if (tension == 0.f) return SpringSpec{760.f,20.f,1.f};
+    return TweenSpec::ease_out(0.045f);
+}

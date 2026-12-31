@@ -1,0 +1,111 @@
+import "std"
+import "station_style.jmn"
+import "login_fields.jmn"
+import "svg_icon.jmn"
+import cpp "relay_icons.h"
+import "login_result_card.jmn"
+import "account_dialog.jmn"
+import cpp "<array>"
+import cpp "station_jobs.h"
+
+@View LoginPage {
+    let expired: Bool = false
+    @State warned: Bool = false
+    let checking: Bool
+    let online: Bool
+    let service_detail: String
+    let compact: Bool
+    let flying: Bool
+    let sheet: AccountSheet
+    let softness: Float
+    @Event on_presented: (Bool) -> Void
+    @State dismissing: Bool = false
+    let focus_request: Int
+    @Event on_check_service: () -> Void
+    @Event on_authenticated: (String) -> Void
+    @Event on_sheet_change: (AccountSheet) -> Void
+    @State account: String = ""
+    @State password: String = ""
+    @State message: String = ""
+    @State result_id: Int = 0
+    @State password_focus: Int = 0
+    @State job: station::Job
+    @State tick: Int = 0
+    @State entered: Bool = false
+
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: !entered, on_timeout: { entered = true; })
+        node {
+            layout(width: .fill, max_width: 352)
+            linear(axis: .vertical, cross: .stretch)
+            // The initial entrance should not replay on top of the return flight.
+            transform(translate_y: entered || flying ? 0.0f : 14.0f)
+            layer(opacity: entered || flying ? 1.0f : 0.0f)
+            transition(translate_y: TweenSpec::ease_out(0.45,0.045), opacity: TweenSpec::ease_out(0.36,0.045))
+            timer(enabled: job.active(), delay_ms: 32, restart: tick, on_timeout: {
+                if (job.ready()) {
+                    const auto reply = job.result();
+                    job = station::Job{};
+                    if (!reply.user.empty()) {
+                        password.clear();
+                        on_authenticated(reply.user);
+                    } else {
+                        ++result_id;
+                        message = reply.message.empty() ? "登录失败，请重试" : reply.message;
+                        ++password_focus;
+                    }
+                } else { ++tick; }
+            })
+            LoginFields(account: account, password: password, password_focus: focus_request + password_focus,
+                        compact: compact, enabled: !job.active(), checking: checking, online: online,
+                        service_detail: service_detail, check_enabled: !checking,
+                        on_account: { (v) => account = v; }, on_password: { (v) => password = v; },
+                        on_check_service: { on_check_service(); },
+                        on_login: {
+                            if (!flying && !job.active() && sheet == AccountSheet::closed) {
+                                message.clear();
+                                job = station::sign_in(account, password);
+                            }
+                        })
+            node {
+                layout(width: .fill, min_height: 40, pad_top: 8)
+                linear(axis: .horizontal, gap: 7, main: .center, cross: .center)
+                if (job.active()) {
+                    SvgGlyph(icon: station::icons::loading(), size: 18.0f)
+                    Text(content: "正在登录…", size: 13.0f, muted: true)
+                } else {
+                    StationButton(label: "忘记密码", kind: .quiet, small: true,
+                                  on_click: { message.clear(); on_sheet_change(AccountSheet::recovery); })
+                    node { layout(width: 1, height: 12) paint(color: hairline()) }
+                    StationButton(label: "注册", kind: .quiet, small: true,
+                                  on_click: { message.clear(); on_sheet_change(AccountSheet::signup); })
+                }
+            }
+        }
+        if (expired && !warned && !flying && job.active()==false && message.empty()) {
+            LoginResultCard(success: false, message: "登录已失效，请重新登录", on_finished: { warned=true; })
+        }
+        for (notice in std::array{result_id}) key(notice) {
+            if (!message.empty()) {
+                LoginResultCard(success: false, message: message, on_finished: { message.clear(); })
+            }
+        }
+        for (mode in std::array{sheet}) key(static_cast<int>(mode)) {
+            if (mode != AccountSheet::closed) {
+                AccountDialog(signup: mode == AccountSheet::signup,
+                              softness: softness, closing: dismissing,
+                              present: { on_presented(true); },
+                              dismiss: { dismissing = true; on_presented(false); },
+                              initial_name: mode == AccountSheet::signup ? "" : account,
+                              on_close: { (name) =>
+                                  if (!name.empty()) { account = name; password.clear(); }
+                                  dismissing = false;
+                                  on_sheet_change(AccountSheet::closed);
+                                  ++password_focus;
+                              })
+            }
+        }
+    }
+}

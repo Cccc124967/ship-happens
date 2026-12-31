@@ -1,0 +1,93 @@
+import "std"
+import "controls.jmn"
+import "home_overlay.jmn"
+import "clipboard.jmn"
+import "upload_actions.jmn"
+import "navigation.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+
+func panel_title(panel: Int) -> String {
+    switch (panel) {
+    case lab::navigation: return "浏览";
+    case lab::notices: return "通知";
+    case lab::upload_options: return "上传文件";
+    case lab::confirm_clip: return "发送到共享剪贴板";
+    case lab::sharing: return "取件链接";
+    case lab::details: return "文件详情";
+    case lab::confirm_delete: return "删除文件？";
+    default: return "";
+    }
+}
+
+@View LabOverlay {
+    @Context daylight: Bool = false
+    let closing: Bool = false
+    let data: lab::Library
+    let h: Float
+    let id: Int
+    @Event act: (Int,Int) -> Void
+    @State request: Int = 1
+    HomeOverlay(title: panel_title(data.modal), h: h, closing: closing, focus_request: request, dismiss: { act(lab::panel,lab::none); }) {
+        if (data.modal == lab::navigation) {
+            AreaMenu(current: data.area, choose: { (index) => act(lab::go,index); })
+        } else if (data.modal == lab::notices) {
+            Text(content: data.amount(lab::expiring) ? "有文件将在 3 天内到期" : "近期没有即将到期的文件", size: 15.0f, color: home_ink(daylight))
+            Text(content: "你可以在文件详情中改为长期保留。", color: home_muted(daylight), size: 13.0f)
+            Row(gap: 8) {
+                LabAction(icon: lab::glyph_time(true), title: "查看文件", bright: true, on_click: { act(lab::go,lab::expiring); })
+                LabAction(icon: lab::glyph_check(daylight), title: data.unread ? "全部已读" : "已读", enabled: data.unread, on_click: { act(lab::read_all,0); })
+            }
+        } else if (data.modal == lab::confirm_clip) {
+            ClipConfirmation(retention: data.prefs.retention, act: { (a,i) => act(a,i); })
+        } else if (data.modal == lab::upload_options) {
+            Text(content: "几何海报.svg   ·   42 KB", color: home_ink(daylight), weight: 600, size: 16.0f)
+            Text(content: std::string("模拟上传至   /   ")+lab::area_title(data.is_folder() ? data.area : lab::root_dir), color: home_muted(daylight), size: 14.0f)
+            UploadActions(prefs: data.prefs, enabled: !data.busy() && !data.syncing, act: { (a,i) => act(a,i); })
+        } else {
+            SampleFilePanel(data: data, id: id, h: h, refocus: { ++request; },
+                            act: { (a,i) => act(a,i); })
+        }
+    }
+}
+
+@View SampleFilePanel {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let h: Float
+    let id: Int
+    @Event act: (Int,Int) -> Void
+    @Event refocus: () -> Void
+    @State copied: Bool = false
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: h < 320 ? 8 : 14)
+        Text(content: lab::file(id).name, color: home_ink(daylight), weight: 600, size: 16.0f, max_lines: 1, overflow: .ellipsis)
+        if (data.modal == lab::sharing) {
+            if (data.shared[id]) {
+                Text(content: std::string("演示链接   ")+data.link(id), color: home_muted(daylight), size: 14.0f)
+                Row(gap: 8) {
+                    LabAction(icon: lab::glyph_link(true), title: copied ? "已复制" : "复制演示链接", bright: true,
+                              on_click: { refocus(); copied = window.set_clipboard_text(std::string("https://")+data.link(id)); })
+                    LabAction(icon: lab::glyph_close(daylight), title: "撤销链接", on_click: { act(lab::revoke,id); })
+                }
+            } else {
+                Text(content: "仅模拟生成链接，文件不会发送到服务器。", color: home_muted(daylight), size: 14.0f)
+                Row { LabAction(icon: lab::glyph_link(true), title: "创建取件链接", bright: true, on_click: { refocus(); act(lab::create_link,id); }) }
+            }
+        } else if (data.modal == lab::confirm_delete) {
+            Text(content: "同时移除关联的取件链接和公开入口。", color: home_muted(daylight), size: 14.0f)
+            Row(gap: 8) {
+                LabAction(icon: lab::glyph_back(daylight), title: "取消", selected: true, on_click: { act(lab::panel,lab::none); })
+                StationButton(label: "确认删除", kind: .destructive, enabled: !data.busy(), on_click: { act(lab::erase,id); })
+            }
+        } else {
+            Text(content: std::string(lab::area_title(data.folder(id)))+"   ·   "+lab::file(id).size+"   ·   "+data.lifetime(id), color: home_muted(daylight), size: 14.0f)
+            Row(gap: 5) {
+                LabAction(icon: lab::glyph_time(daylight), small: true, selected: true, title: data.remaining[id] ? "长期保留" : "改为临时", on_click: { act(lab::retain,id); })
+                LabAction(icon: lab::glyph_world(daylight), small: true, selected: true, title: data.public_files[id] ? "撤下公开" : "模拟公开", on_click: { act(lab::publish,id); })
+                LabAction(icon: lab::glyph_trash(daylight), small: true, title: "删除", enabled: !data.busy(), tilt: 15, on_click: { act(lab::ask_remove,id); })
+            }
+        }
+    }
+}

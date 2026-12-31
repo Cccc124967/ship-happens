@@ -1,0 +1,602 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "controls.jmn"
+import "file_position.jmn"
+import "folder_art.jmn"
+import "cover_tile.jmn"
+import "../../ui/svg_icon.jmn"
+import "../../ui/file_icon.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+import cpp "live_art.h"
+import cpp "file_band.h"
+import cpp "home_drag.h"
+
+// Follow the current file only when a navigation event moves it off screen.
+// The viewer and the wide table share this scroll host, including its offset.
+func file_scroll_target(m: ScrollMetrics, row: Int, pitch: Float) -> Float {
+    const auto top = row*pitch;
+    return std::max(0.0f,std::min(top,std::max(m.y,top+pitch-m.viewport_height)));
+}
+
+@View FileScroll {
+    @Context daylight: Bool = false
+    let grid: Bool = false
+    let row: Int = -1
+    let pitch: Float = 0
+    let revision: Int = 0
+    @Event viewport: (lab::FileBand) -> Void
+    @State delivered: lab::FileBand
+    @Content children
+    @State metrics: ScrollMetrics
+    @State offset: Float = 0
+    node {
+        // A stable gutter avoids a second reflow when scroll metrics arrive.
+        layout(width: .fill, grow: 1, min_height: 0, pad_right: grid ? 8 : 0)
+        linear(axis: .vertical, cross: .stretch)
+        clip(enabled: true)
+        scroll(x: false, y: true, elastic: true, offset_y: offset,
+               on_scroll: { (x,y) => offset = y; }, on_metrics: { (m) =>
+            metrics = m;
+            const auto next = lab::file_band(m.y,m.viewport_height,pitch,grid);
+            if (next != delivered) { delivered=next; viewport(next); }
+        })
+        timer(enabled: row >= 0 && metrics.viewport_height > 0, restart: revision, on_timeout: {
+            offset = file_scroll_target(metrics,row,pitch);
+        })
+        children()
+        node {
+            layout(overlay: true, width: .fill, height: .fill, collapse_empty: true)
+            stack(h: .end, v: .end)
+            if (metrics.max_y > 0) {
+                ScrollBar(metrics: metrics, thickness: 4, track_color: plain(),
+                          thumb_color: daylight ? Color(.18,.23,.39,.33) : Color(0.80,0.85,1,0.32),
+                          on_seek: { (value) => offset = value; })
+            }
+        }
+    }
+}
+
+@View OrderHeading {
+    @Context daylight: Bool = false
+    let title: String
+    let field: Int
+    let current: Int
+    let reverse: Bool
+    @Event sort: () -> Void
+    @State over: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(height: 32)
+        linear(axis: .horizontal, gap: 5, cross: .center)
+        cursor(style: .hand)
+        focus(on_state: { (f,v) => ring = f && v; })
+        input(on_state: { (h,p) => over = h; }, on_click: { sort(); })
+        Text(content: title, color: over || ring ? home_accent(daylight) : current == field ? home_ink(daylight) : home_muted(daylight), size: 13.0f, wrap: .none)
+        node {
+            layer(opacity: current == field ? 1.0f : over ? 0.55f : 0.0f)
+            transform(rotation_deg: (field == lab::by_name || field == lab::by_type) != reverse ? 180.0f : 0.0f)
+            transition(default_motion: lab_motion())
+            SvgGlyph(icon: lab::glyph_sort(daylight), size: 14.0f)
+        }
+    }
+}
+
+// Keep a full gap on either side of the name. Only the name yields space
+// to the preview button, metadata and quick actions.
+func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
+    const auto icon = compact ? 48 : 60;
+    const auto gaps = compact ? 2*10+(selecting ? 0 : 6) : (selecting ? 5 : 6)*14;
+    const auto metadata = compact ? 0 : 80+78+104;
+    const auto actions = selecting ? 0 : 4*32 + 3*(compact ? 1 : 6);
+    return std::clamp(span-icon-gaps-32-metadata-actions,0.0f,304.0f);
+}
+
+// The row or card owns the gesture, including presses over this indicator.
+@View FileSelectionMark {
+    @Context daylight: Bool = false
+    let marked: Bool
+    node {
+        layout(width: 32, height: 32)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        node {
+            layout(width: 20, height: 20)
+            stack(h: .center, v: .center)
+            paint(color: marked ? home_accent(daylight) : home_surface(daylight), radius: 6)
+            border(color: marked ? home_accent(daylight) : home_muted(daylight), width: 1.5f, radius: 6)
+            transition(background_color: lab_ease(140,0))
+            if (marked) { SvgGlyph(icon: lab::glyph_check(!daylight), size: 16.f) }
+        }
+    }
+}
+
+// Pin columns to the wide table while it folds. Only their visibility
+// changes, so the file names keep their place throughout the flight.
+@View TableColumns {
+    let rail: Bool
+    let span: Float
+    let compact: Bool = false
+    let selecting: Bool = false
+    let inset: Float = 0
+    @Content columns
+    node {
+        layout(width: span, height: .fill, margin_left: inset)
+        linear(axis: .horizontal, gap: compact ? 6 : 14, main: .end, cross: .center)
+        layer(opacity: rail ? 0.0f : 1.0f)
+        transform(translate_x: rail ? -9.0f : 0.0f)
+        transition(translate_x: rail ? lab_ease(110,0) : lab_ease(200,150),
+                   opacity: rail ? lab_ease(110,0) : lab_ease(200,150))
+        hit_test(policy: rail || selecting ? .none : .passthrough)
+        input(enabled: !rail && !selecting)
+        columns()
+    }
+}
+
+@View FileMetadata {
+    @Context daylight: Bool = false
+    let id: Int
+    let days: Int
+    Row(gap: 14, cross: .center) {
+        Column(width: 80) { Text(content: lab::is_directory(id) ? "文件夹" : lab::file(id).type.label(), color: home_muted(daylight), size: 13.0f, wrap: .none) }
+        Column(width: 78) { Text(content: lab::file(id).size, color: home_muted(daylight), size: 13.0f, wrap: .none) }
+        Column(width: 104) {
+            Text(content: lab::is_directory(id) && std::string_view(lab::file(id).time).empty() ? "—" : lab::file(id).time,
+                 color: home_muted(daylight), size: 13.0f, wrap: .none)
+            if (!lab::is_directory(id) && days > 0 && days <= 3) {
+                Text(content: std::to_string(days)+" 天后到期", color: home_warning(daylight), size: 11.5f, wrap: .none)
+            }
+        }
+    }
+}
+
+@View FileQuickActions {
+    @Context daylight: Bool = false
+    let published: Bool = false
+    let folder: Bool = false
+    let saved: Bool
+    let compact: Bool
+    let quiet: Bool
+    let busy: Bool
+    @Event run: (Int) -> Void
+    if (folder) {
+        // Preserve the file columns even though the folder has one action.
+        Row(width: compact ? 131 : 146, main: .center) {
+            LabAction(icon: lab::glyph_forward(daylight), title: "进入", hint: "进入文件夹", small: true,
+                      selected: true, lift: 0, on_click: { run(lab::enter_folder); })
+        }
+    } else if (published) {
+        Row(width: compact ? 131 : 146, main: .center, gap: 8) {
+            LabAction(icon: lab::glyph_down(daylight), hint: "下载", small: true, lift: 3, enabled: !busy,
+                      on_click: { run(lab::download); })
+            LabAction(icon: lab::glyph_details(daylight), hint: "文件详情", small: true, enabled: !busy,
+                      on_click: { run(lab::info); })
+        }
+    } else {
+        Row(gap: compact ? 1 : 6) {
+            FileStar(saved: saved, light: false, toggle: { run(lab::star); })
+            LabAction(icon: lab::glyph_down(daylight), hint: "下载", small: true, lift: 3, enabled: !busy,
+                      on_click: { run(lab::download); })
+            LabAction(icon: lab::glyph_link(daylight), hint: "分享", quiet: quiet, small: true, tilt: -17, enabled: !busy,
+                      on_click: { run(lab::share); })
+            LabAction(icon: lab::glyph_more(daylight), hint: "详情和更多操作", quiet: quiet, small: true, tilt: 0, lift: -2, enabled: !busy,
+                      on_click: { run(lab::info); })
+        }
+    }
+}
+
+@View FileRowIcon {
+    let id: Int
+    let size: Float
+    let trigger: Int
+    let down: Bool
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        transform(scale_x: down ? 0.95f : 1.0f, scale_y: down ? 0.95f : 1.0f)
+        transition(default_motion: lab_motion())
+        if (lab::is_directory(id)) {
+            FolderArt(size: size, trigger: trigger)
+        } else {
+            FileTypeIcon(kind: lab::file(id).type.kind, size: size, trigger: trigger)
+        }
+    }
+}
+
+@View FileRow {
+    @Context daylight: Bool = false
+    let span: Float
+    let days: Int
+    let id: Int
+    let saved: Bool
+    let selecting: Bool
+    let marked: Bool
+    let drag_count: Int
+    let drag_has_folder: Bool
+    let current: Bool
+    let returned: Bool
+    let restore_row: Bool
+    let compact: Bool
+    let rail: Bool
+    let pitch: Float
+    let busy: Bool
+    @Event act: (Int,Int) -> Void
+    @Event context_at: (Float,Float) -> Void
+    @State double_press: Bool = false
+    @State press: lab::SelectionPress
+    @State drag_out: station::home_drag::Gesture
+    @State gesture: Int = 0
+    @State over: Bool = false
+    @State ring: Bool = false
+    @State down: Bool = false
+    @State flash: Bool = false
+    @State request: Int = 0
+    @State row_request: Int = 0
+    node {
+        layout(width: .fill, height: pitch)
+        stack(h: .start, v: .center)
+        paint(color: selecting ? plain() : marked || current || flash || ring ? home_selection(daylight) : over ? home_hover(daylight) : plain(), radius: 12)
+        border(color: !selecting && (marked || ring) ? home_accent(daylight) : plain(), width: 2, radius: 12)
+        transition(background_color: lab_ease(flash || marked || current || over || ring ? 160 : 340,0))
+        hover_within(on_change: { (h) => if (h && !over && lab::animated()) ++gesture; over = h; })
+        // Separate adjacent outlines without shrinking the row's drag target.
+        if (selecting) {
+            node {
+                layout(width: .fill, height: pitch-4, margin_right: 4)
+                hit_test(policy: .none)
+                paint(color: marked || ring ? home_selection(daylight) : over ? home_hover(daylight) : plain(), radius: 11)
+                border(color: marked || ring ? home_accent(daylight) : plain(), width: 2, radius: 11)
+                transition(background_color: lab_ease(marked || over || ring ? 160 : 340,0))
+            }
+        }
+        // A page change can destroy the original focus owner. Wait for the
+        // destination row to mount before consuming this one-shot request.
+        timer(enabled: returned || restore_row, restart: restore_row ? 1 : 0, on_timeout: {
+            if (returned) { ++request; flash=lab::animated(); }
+            if (restore_row) {
+                ++row_request;
+                act(lab::quick_focused,id);
+            }
+        })
+        node {
+            // Keep both gutters inside the pointer target before and after
+            // the first modified click switches the row into selection mode.
+            layout(width: .fill, height: .fill, pad_x: compact ? 9 : 14)
+            linear(axis: .horizontal, gap: compact ? 10 : 14, cross: .center)
+            cursor(style: rail || selecting ? .hand : .arrow)
+            focus(request: row_request, on_state: { (f,v) =>
+                if (f && v && !ring && lab::animated()) ++gesture;
+                ring = f && (v || (!rail && !selecting));
+            })
+            // Key handling belongs to the body, never its sibling buttons,
+            // the search field or the rail of an already open preview.
+            keyboard(text_input: false, on_key: { (ev) =>
+                if (rail || ev.key != ::saya::Key::Space || ev.modifiers != PointerModifiers::None) return false;
+                if (ev.pressed && !ev.repeated) act(selecting ? lab::toggle_file : lab::quick_open,id);
+                return true;
+            })
+            // Only the row body receives these presses. The eye and quick
+            // actions are siblings with their own activation targets.
+            pointer(on_event: { (ev) =>
+                if (rail) press.command=-1;
+                else press.observe(ev);
+                if (drag_out.update(window,ev,lab::file(id).type.kind,drag_count,drag_has_folder)) {
+                    double_press=false; press.command=-1; act(lab::drag_download,id);
+                }
+                if (ev.phase == PointerPhase::Down) {
+                    double_press = !selecting && ev.button == PointerButton::Left && ev.click_count == 2;
+                    if (ev.button == PointerButton::Right) context_at(ev.position.x,ev.position.y);
+                } else if (ev.phase == PointerPhase::Cancel) double_press = false;
+            })
+            input(on_state: { (h,p) => down = (selecting || rail || double_press) && p && lab::animated(); },
+                  on_click: {
+                      const auto command=press.take(selecting ? lab::toggle_file : rail ? lab::open : !double_press ?
+                                                    lab::selection_anchor : lab::is_directory(id) ? lab::enter_folder : lab::open);
+                      double_press = false;
+                      if (!drag_out.click()) return;
+                      if (!rail && !selecting) ring=command==lab::selection_anchor;
+                      act(command,id);
+                  })
+            timer(enabled: flash, delay_ms: lab::duration(540), on_timeout: { flash = false; })
+            node {
+                layout(width: compact ? 48 : 60, height: compact ? 40 : 48)
+                stack(h: .center, v: .center)
+                FileRowIcon(id: id, size: compact ? 40.f : 48.f, trigger: gesture, down: down)
+            }
+            node {
+                layout(grow: 1, min_width: 0, height: .fill, max_width: file_name_limit(span,compact,selecting), pad_right: rail ? 12 : 0)
+                stack(h: .start, v: .center)
+                for (dense in std::array{compact}) key(dense) {
+                    node {
+                        layout(width: .fill)
+                        stack(h: .start, v: .center)
+                        transform(translate_y: rail || dense ? -9.0f : 0.0f)
+                        transition(translate_y: lab_motion())
+                        Tooltip(text: lab::file(id).name, delay_ms: hover_delay_ms()) {
+                            Text(content: lab::file(id).name, color: current ? home_accent(daylight) : home_ink(daylight), weight: 600,
+                                 size: dense ? 14.0f : 15.0f, wrap: .none, max_lines: 1, overflow: .ellipsis)
+                        }
+                    }
+                    node {
+                        layer(opacity: rail || dense ? 1.0f : 0.0f)
+                        transform(translate_y: rail || dense ? 11.0f : 16.0f)
+                        transition(default_motion: lab_motion(), opacity: lab_ease(150,0))
+                        Text(content: lab::file(id).size, color: home_muted(daylight), size: 12.0f, wrap: .none)
+                    }
+                }
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill, pad_right: compact ? 9 : 14)
+            stack(h: .end, v: .center)
+            hit_test(policy: .none)
+            node {
+                layout(width: 4, height: 22)
+                paint(color: home_accent(daylight), radius: 2)
+                layer(opacity: rail && current ? 1.0f : 0.0f)
+                transform(scale_y: rail && current ? 1.0f : 0.12f)
+                transition(default_motion: lab_motion())
+            }
+        }
+        TableColumns(rail: rail, span: span, compact: compact, selecting: selecting, inset: compact ? 9.f : 14.f) {
+            if (!selecting) {
+                LabAction(icon: lab::glyph_eye(daylight), hint: lab::is_directory(id) ? "查看文件夹" : lab::preview_allowed(id) ? "预览" : "此文件存在风险，已禁用预览", small: true, enabled: !rail && lab::preview_allowed(id), lift: -1,
+                          focus_request: request, on_click: { if (!rail) act(lab::open,id); })
+            }
+            if (!compact) { FileMetadata(id: id, days: days) }
+            if (selecting) {
+                FileSelectionMark(marked: marked)
+            } else {
+                FileQuickActions(folder: lab::is_directory(id), published: lab::public_item(id), saved: saved, compact: compact, quiet: !compact && !over && !ring, busy: busy,
+                                 run: { (command) => act(command,id); })
+            }
+        }
+    }
+}
+
+@View ListLayout {
+    @Context daylight: Bool = false
+    @Event file_menu: (Int,Float,Float) -> Void
+    let data: lab::Library
+    let compact: Bool
+    let tight: Bool
+    let rail: Bool
+    let width: Float
+    let sort_start: Bool
+    @State band: lab::FileBand = lab::FileBand{0,10}
+    let span: Float
+    let pitch: Float
+    @Event act: (Int,Int) -> Void
+    node {
+        layout(width: width, height: .fill, pad_x: compact ? 4 : 8, pad_y: 6)
+        linear(axis: .vertical, cross: .stretch)
+        paint(color: home_surface(daylight), radius: 18)
+        clip(enabled: true, radius: 18)
+        if (!compact && !tight) {
+            node {
+                layout(width: .fill, height: 35, pad_x: 14)
+                stack(h: .start, v: .center)
+                node {
+                    layout(width: .fill)
+                    linear(axis: .horizontal, gap: 14, cross: .center)
+                    layer(opacity: rail ? 1.0f : 0.0f)
+                    transition(opacity: lab_ease(120,rail ? 100 : 0))
+                    hit_test(policy: .none)
+                    Text(content: lab::area_title(data.area), color: home_muted(daylight), size: 13.0f, weight: 600)
+                    node { layout(grow: 1) }
+                    Text(content: data.total(), color: home_muted(daylight), size: 12.0f)
+                }
+                TableColumns(rail: rail, span: span) {
+                    node {
+                        layout(grow: 1, pad_left: 74)
+                        OrderHeading(title: "文件名", field: lab::by_name, current: data.order, reverse: data.reverse, sort: { act(lab::sort,lab::by_name); })
+                    }
+                    if (!data.multi_select || data.preview) {
+                        Row(width: 32, main: .center) { Text(content: "预览", color: home_muted(daylight), size: 13.0f) }
+                    }
+                    Column(width: 80) {
+                        OrderHeading(title: "类型", field: lab::by_type, current: data.order, reverse: data.reverse, sort: { act(lab::sort,lab::by_type); })
+                    }
+                    Column(width: 78) {
+                        OrderHeading(title: "大小", field: lab::by_size, current: data.order, reverse: data.reverse, sort: { act(lab::sort,lab::by_size); })
+                    }
+                    Column(width: 104) {
+                        OrderHeading(title: data.in_public ? "发布时间" : "上传时间", field: lab::by_time, current: data.order, reverse: data.reverse, sort: { act(lab::sort,lab::by_time); })
+                    }
+                    Row(width: data.multi_select && !data.preview ? 32 : 146, main: .center) {
+                        Text(content: data.multi_select && !data.preview ? "选择" : "快捷操作", color: home_muted(daylight), size: 13.0f)
+                    }
+                }
+            }
+            node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        }
+        FileScroll(row: data.anchor_row(), pitch: pitch, revision: data.nav_request,
+                   viewport: { (v) => band=v; }) {
+            // The scroll extent is stable when rows are mounted and retired.
+            // The spacer moves the slice without changing its keys.
+            node {
+                layout(width: .fill, height: data.page_length()*pitch)
+                linear(axis: .vertical, cross: .stretch)
+                node { layout(height: band.begin_row(data.page_length(),1)*pitch) }
+                for (id in data.ids) key(id) slice(data.page_offset(band.first),data.page_offset(band.end)) {
+                    FilePosition(index: data.local_index(id), first_row: band.first, sort_start: sort_start, pitch: pitch,
+                                 context_at: { (x,y) => file_menu(id,x,y); }) {
+                        FileRow(id: id, span: span, days: data.remaining[id], saved: data.is_saved(id),
+                                selecting: data.multi_select && !data.preview, marked: !data.preview && data.marked(id),
+                                drag_count: data.preview ? 1 : data.drag_count(id),
+                                drag_has_folder: data.preview ? lab::is_directory(id) : data.drag_has_folder(id),
+                                current: data.preview ? data.selected == id : data.modal == lab::quick_view && data.target == id,
+                                context_at: { (x,y) => file_menu(id,x,y); },
+                                restore_row: data.modal == lab::none && !data.preview && data.quick_return == id,
+                                returned: !data.preview && data.last_viewed == id, compact: compact, rail: rail, pitch: pitch,
+                                busy: data.busy(), act: { (a,i) => act(a,i); })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View GalleryCard {
+    @Context daylight: Bool = false
+    @Event context_at: (Float,Float) -> Void
+    @State drag_out: station::home_drag::Gesture
+    @State press: lab::SelectionPress
+    let id: Int
+    let saved: Bool
+    let selecting: Bool
+    let marked: Bool
+    let drag_count: Int
+    let drag_has_folder: Bool
+    let size: Float
+    let large: Bool
+    let show_covers: Bool
+    let art_token: String
+    let parked: Bool
+    let meta: String
+    let delay: Float
+    @Event act: (Int,Int) -> Void
+    let ready: Bool
+    @State gesture: Int = 0
+    @State over: Bool = false
+    @State pressed: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(width: .fill, height: .fill, pad: large ? 7 : 6)
+        linear(axis: .vertical, cross: .stretch)
+        paint(color: marked ? home_selection(daylight) : over ? home_hover(daylight) : home_surface(daylight), radius: 16)
+        border(color: marked || ring ? home_accent(daylight) : over ? Color(0.53,0.61,0.85,0.6) : Color(1,1,1,0.04), width: marked ? 2 : 1, radius: 16)
+        // In selection mode even the padding and checkmark share a single
+        // press target. In browse mode the thumbnail, name and star act independently.
+        hit_test(policy: .opaque)
+        cursor(style: selecting ? .hand : .arrow)
+        focus(enabled: selecting, on_state: { (f,v) => if (f && v && !ring && lab::animated()) ++gesture; ring = f && v; })
+        pointer(on_event: { (ev) =>
+            press.observe(ev);
+            if (drag_out.update(window,ev,lab::file(id).type.kind,drag_count,drag_has_folder)) {
+                press.command=-1; act(lab::drag_download,id);
+            }
+            if (ev.phase==PointerPhase::Down && ev.button==PointerButton::Right) context_at(ev.position.x,ev.position.y);
+        })
+        input(on_state: { (h,p) => if (selecting) pressed = p && lab::animated(); },
+              on_click: {
+                  const auto command=press.take(selecting ? lab::toggle_file : -1);
+                  if (command>=0 && drag_out.click()) act(command,id);
+              })
+        hover_within(on_change: { (h) => if (h && !over && lab::animated()) ++gesture; over = h; })
+        layer(opacity: ready ? 1.0f : 0.0f)
+        transform(translate_y: ready ? 0.0f : 16.0f, scale_x: pressed ? 0.965f : 1.0f, scale_y: pressed ? 0.965f : 1.0f)
+        transition(default_motion: lab_motion(), background_color: lab_ease(170,0), translate_y: TweenSpec::bezier(lab_seconds(330),0.12f,0,0.24f,1,delay),
+                   opacity: TweenSpec::ease_out(lab_seconds(230),delay))
+        node {
+            layout(width: .fill, grow: 1, min_height: 0)
+            stack(h: .center, v: .center)
+            hit_test(policy: selecting ? .none : .opaque)
+            cursor(style: .hand)
+            focus(enabled: !selecting, on_state: { (f,v) => if (f && v && !ring && lab::animated()) ++gesture; ring = f && v; })
+            pointer(on_event: { (ev) =>
+                press.observe(ev);
+                if (drag_out.update(window,ev,lab::file(id).type.kind,drag_count,drag_has_folder)) {
+                    press.command=-1; act(lab::drag_download,id);
+                }
+                if (ev.phase==PointerPhase::Down && ev.button==PointerButton::Right) context_at(ev.position.x,ev.position.y);
+            })
+            input(on_state: { (h,p) => pressed = p && lab::animated(); },
+                  on_click: {
+                      const auto command=press.take(lab::open);
+                      if (drag_out.click()) act(command,id);
+                  })
+            clip(enabled: true, radius: 11)
+            if (lab::is_directory(id)) {
+                FolderArt(size: large ? std::min(size*0.86f,174.f) : size, trigger: gesture)
+            } else if (large) {
+                CoverTile(id: id, size: size, show_covers: show_covers, art_token: art_token, parked: parked,
+                          hot: (over || ring) && lab::animated(), gesture: gesture)
+            } else {
+                FileTypeIcon(kind: lab::file(id).type.kind, size: size, trigger: gesture)
+            }
+        }
+        node {
+            layout(width: .fill, height: large ? 56 : 46, pad_left: 7, pad_right: 2, pad_top: large ? 5 : 0)
+            linear(axis: .horizontal, gap: 3, cross: .center)
+            hit_test(policy: selecting ? .none : .passthrough)
+            node {
+                layout(grow: 1, min_width: 0)
+                linear(axis: .vertical, gap: 2, cross: .start)
+                cursor(style: .hand)
+                pointer(on_event: { (ev) =>
+                    press.observe(ev);
+                    if (drag_out.update(window,ev,lab::file(id).type.kind,drag_count,drag_has_folder)) {
+                        press.command=-1; act(lab::drag_download,id);
+                    }
+                    if (ev.phase==PointerPhase::Down && ev.button==PointerButton::Right) context_at(ev.position.x,ev.position.y);
+                })
+                input(on_click: {
+                    const auto command=press.take(lab::open);
+                    if (drag_out.click()) act(command,id);
+                })
+                Text(content: lab::file(id).name, size: 14.0f, weight: 600, color: home_ink(daylight), max_lines: 1, wrap: .none, overflow: .ellipsis)
+                Text(content: lab::is_directory(id) ? std::string("文件夹  ·  ")+lab::file(id).size : meta,
+                     size: 12.0f, color: home_muted(daylight), wrap: .none, max_lines: 1, overflow: .ellipsis)
+            }
+            if (selecting) {
+                FileSelectionMark(marked: marked)
+            } else if (lab::is_directory(id)) {
+                LabAction(icon: lab::glyph_forward(daylight), hint: "进入文件夹", small: true, lift: 0,
+                          on_click: { act(lab::enter_folder,id); })
+            } else if (lab::public_item(id)) {
+                LabAction(icon: lab::glyph_down(daylight), hint: "下载", small: true, lift: 3,
+                          on_click: { act(lab::download,id); })
+            } else {
+                FileStar(saved: saved, light: false, toggle: { act(lab::star,id); })
+            }
+        }
+    }
+}
+
+@View GalleryLayout {
+    @Event file_menu: (Int,Float,Float) -> Void
+    let data: lab::Library
+    // Rewrapping into a different row count must not replay the entrance.
+    let ready: Bool
+    let cols: Int
+    let large: Bool
+    let height: Float
+    @Event act: (Int,Int) -> Void
+    let sort_start: Bool
+    @State band: lab::FileBand = lab::FileBand{0,4}
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch)
+        FileScroll(grid: true, row: data.anchor_row(cols), pitch: height, revision: data.nav_request,
+                   viewport: { (v) => band=v; }) {
+            // Slice whole grid rows. Global indices still drive reordering.
+            node {
+                layout(width: .fill, height: ((data.page_length()+cols-1)/cols)*height)
+                linear(axis: .vertical, cross: .stretch)
+                node { layout(height: band.begin_row(data.page_length(),cols)*height) }
+                node {
+                    layout(width: .fill, pad_bottom: 12)
+                    grid(column_count: cols, column_gap: 12, row_gap: 12, h: .stretch, v: .start)
+                    for (id in data.ids) key(id) slice(data.page_offset(band.first*cols),data.page_offset(band.end*cols)) {
+                        FilePosition(index: data.local_index(id), first_row: band.first, sort_start: sort_start, cols: cols, pitch: height, gap: 12,
+                                     context_at: { (x,y) => file_menu(id,x,y); }) {
+                            GalleryCard(id: id, ready: ready, size: large ? height-82.0f : std::min(height-70.0f,102.0f), large: large,
+                                        selecting: data.multi_select && !data.preview, marked: !data.preview && data.marked(id),
+                                        drag_count: data.preview ? 1 : data.drag_count(id),
+                                        drag_has_folder: data.preview ? lab::is_directory(id) : data.drag_has_folder(id),
+                                        context_at: { (x,y) => file_menu(id,x,y); },
+                                        show_covers: !lab::production && large && !lab::is_directory(id) && lab::automatic_art(id,data.prefs),
+                                        art_token: lab::is_directory(id) ? "" : lab::art_key(id,false,lab::production && large && ready &&
+                                            band.shows_art(data.local_index(id),cols) && lab::automatic_art(id,data.prefs)),
+                                        parked: data.preview,
+                                        meta: data.meta(id),
+                                        saved: data.is_saved(id), delay: lab_seconds(std::min(data.local_index(id),9)*18),
+                                        act: { (a,i) => act(a,i); })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

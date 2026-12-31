@@ -1,0 +1,486 @@
+import "ui/login.jmn"
+import "ui/svg_icon.jmn"
+import "ui/account_dialog.jmn"
+import "ui/modal_sheet.jmn"
+import "ui/relay_scene.jmn"
+import "ui/workspace.jmn"
+import "ui/edition.jmn"
+import cpp "client_edition.h"
+import "ui/pdf/file_picker.jmn"
+import "tools/home_lab/browser.jmn"
+import "tools/home_lab/drop_guide.jmn"
+import "tools/home_lab/movie.jmn"
+import "tools/home_lab/controls.jmn"
+import "tools/home_lab/home_overlay.jmn"
+import "tools/home_lab/settings.jmn"
+import "tools/home_lab/close_prompt.jmn"
+import "tools/home_lab/update_prompt.jmn"
+import cpp "relay_update.h"
+import cpp "desktop_tray.h"
+import "tools/home_lab/music_strip.jmn"
+import cpp "movie_host.h"
+import cpp "home_session.h"
+import cpp "live_art.h"
+import cpp "reader.h"
+import cpp "pdf_source.h"
+import cpp "music_source.h"
+import cpp "playback_session.h"
+import cpp "home_screen.h"
+import cpp "lyric_input.h"
+import "ui/station_style.jmn"
+import "ui/window_chrome.jmn"
+import "std"
+import cpp "<array>"
+import cpp "relay_icons.h"
+import cpp "station_jobs.h"
+
+// Progress changes are published directly to the visible ListSource slice.
+// Only queue membership changes need to invalidate the whole workspace.
+@View TransferClock {
+    let queue: station::TransferHandle
+    let counts: station::TransferCounts
+    @Event changed: () -> Void
+    @State tick: Int = 0
+    node {
+        layout(width: 0, height: 0)
+        timer(enabled: counts.total>counts.paused, delay_ms: 125, restart: tick, on_timeout: {
+            ++tick;
+            queue->poll();
+            if (counts!=queue->counts() || queue->folders_ready()) changed();
+        })
+    }
+}
+
+// Compute caption geometry on the scene boundary. RootPage already owns
+// the account, transfer, viewer and login subscriptions.
+@View DesktopScene {
+    let frame: lab::HomeScreen
+    let docked: Bool
+    let extra_space: Bool
+    let home: Bool
+    let flying: Bool
+    let overlay_controls: Bool
+    let paused: Bool
+    let checking: Bool
+    let online: Bool
+    let service_detail: String
+    @Event on_check_service: () -> Void
+    @Event on_settled: () -> Void
+    @Content default content
+    @Content login
+    RelayScene(home: home, flying: flying, width: frame.width, expansion: frame.expansion(),
+               name_scale: lab::space_name_scale(frame.width,extra_space),
+               name_offset: lab::space_box(frame.width,docked,extra_space).top-23.f,
+               overlay_controls: overlay_controls, paused: paused, checking: checking, online: online, service_detail: service_detail,
+               on_check_service: { on_check_service(); }, on_settled: { on_settled(); }) {
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .start, v: .start)
+            content()
+        }
+        login {
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .center, v: .center)
+                login()
+            }
+        }
+    }
+}
+
+@View WorkspaceLayers {
+    let data: lab::Library
+    let frame: lab::HomeScreen
+    @Event minimize: (rehearsal::Playback) -> Void
+    let stage: Int
+    let home: Bool
+    let blur: Float
+    let dismissing: Bool
+    let song: music::Source
+    let pdf: relaypdf::Source
+    @Event act: (Int,Int) -> Void
+    @Event create: (String) -> Void
+    @Event search: (String) -> Void
+    @Event zoom: (Bool) -> Void
+    @Event route_movie: (Int) -> Void
+    @Event present: () -> Void
+    @Event fold_overlay: (Bool) -> Void
+    @Event close_quick: () -> Void
+    @Event sign_out: () -> Void
+    @Event apply: (lab::Preferences) -> Void
+    @Event expand: (Float) -> Void
+    @Event closed: () -> Void
+    let mode: station::WorkspaceMode
+    let account: String
+    let receiving: Bool
+    @Event revoked: (Bool) -> Void
+    @Event cover: (Bool) -> Void
+    @Event aiming: (Float) -> Void
+    @Event dropped: (station::home_drop::Event) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        hit_test(policy: .passthrough)
+        for (viewer in std::array{account}) key(viewer) {
+            if (!viewer.empty()) {
+                EditionPanel(active: mode.open && home, account: viewer,
+                             cover: { (v) => cover(v); }, revoked: { (v) => revoked(v); })
+            }
+        }
+        for (files in std::array{mode.open ? std::string{} : account}) key(files) {
+            if (!files.empty()) {
+                MainPage(data: data, frame: frame, minimize: { (p) => minimize(p); },
+                         stage: stage, blur: blur, dismissing: dismissing, song: song, pdf: pdf, home: home,
+                         act: { (a,i) => act(a,i); }, search: { (v) => search(v); }, create: { (v) => create(v); },
+                         zoom: { (v) => zoom(v); }, route_movie: { (v) => route_movie(v); }, present: { present(); },
+                         fold_overlay: { (v) => fold_overlay(v); }, close_quick: { close_quick(); },
+                         apply: { (v) => apply(v); }, sign_out: { sign_out(); }, expand: { (v) => expand(v); }, closed: { closed(); })
+            }
+        }
+        HomeDropGuide(receiving: receiving && !mode.open, prefs: data.prefs,
+                      destination: data.is_folder() || orgcat::manual(data.area) ? data.area : lab::root_dir,
+                      aiming: { (v) => aiming(v); }, dropped: { (event) => dropped(event); })
+    }
+}
+
+@View RootPage {
+    let stage: Int
+    let close_prompt: Int
+    @Event close_choice: (Int) -> Void
+    @Event route_movie: (Int) -> Void
+    @State mode: station::WorkspaceMode
+    @State expired_notice: Bool = false
+    @State io: lab::HomeJobs
+    @State data: lab::Library
+    @State pending: lab::Preferences
+    @State presented: Bool = false
+    @State folding_overlay: Bool = false
+    @State ending_session: Bool = false
+    @State asking: Bool = false
+    @State auto_update: Bool = lab::load_desktop_preferences().auto_update
+    @State dismissing: Bool = false
+    @State blur: Float = 0.f
+    @State account: String = ""
+    @State pdf: relaypdf::Source
+    @State song: music::Source
+    @State frame: lab::HomeScreen
+    @State dock: rehearsal::Playback
+    @State daylight: Bool = false
+    @State home: Bool = false
+    @State flying: Bool = false
+    @State login_focus: Int = 0
+    @State sheet: AccountSheet = .closed
+    @State restoring: station::Job = lab::restore_session()
+    @State probe: station::Job
+    @State service_online: Bool = false
+    @State service_detail: String = ""
+    @State signout: station::Job
+    @State tick: Int = 0
+    @State work_tick: Int = 0
+    node {
+        layout(width: .fill, height: .fill, on_resize: { (w, h) => frame.width = w; frame.height = h; })
+        stack(h: .start, v: .start)
+        timer(enabled: restoring.active() || probe.active() || signout.active(), delay_ms: 16, restart: tick, on_timeout: {
+            if (restoring.ready()) {
+                const auto reply = restoring.result();
+                account = reply.user;
+                home = !account.empty();
+                if (home) {
+                    mode.begin(); expired_notice=false; data=io.begin(account,window); daylight=light_home(data.prefs.theme); lab::begin_art();
+                    station::set_motion(window,!lab::animated());
+                    station::set_viewer_motion_ms(lab::duration(500));
+                }
+                if (reply.service_online.has_value()) { service_online = *reply.service_online; }
+                else { probe = station::test_connection(); }
+                restoring = station::Job{};
+            } else if (signout.ready()) {
+                const auto reply = signout.result();
+                signout = station::Job{};
+                if (reply.signed_out) {
+                    station::clear_tray_notifications();
+                    song = music::Source{};
+                    frame.viewer_progress = 0.f;
+                    home = false;
+                    flying = true;
+                } else {
+                    io.restore_transfers(data,account);
+                    lab::begin_art();
+                    data.announce(reply.message.empty() ? "退出失败，请重试" : reply.message);
+                }
+            } else if (probe.ready()) {
+                const auto reply = probe.result();
+                service_online = reply.service_online.value_or(false);
+                service_detail = reply.message;
+                probe = station::Job{};
+            }
+            ++tick;
+        })
+        TransferClock(queue: io.transfers, counts: data.transfer_counts(),
+                      changed: { io.sync_transfers(data); })
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: io.active(), delay_ms: 32, restart: work_tick, on_timeout: {
+                ++work_tick;
+                auto reply=io.poll(data);
+                if (io.music_picker) {
+                    const auto path=rehearsal::poll_lyrics();
+                    if (!path.empty() || !rehearsal::picker_open()) {
+                        io.music_picker=false;
+                        rehearsal::close_input();
+                        if (!path.empty()) {
+                            const music::Source input{path};
+                            if (dock.matches(input)) song=dock.restore();
+                            else { dock.dismiss(); song=input; }
+                        }
+                    }
+                }
+                if (!reply.share_url.empty()) {
+                    data.announce(window.set_clipboard_text(reply.share_url) ? "取件链接已复制" : "链接已创建，可在取件链接中复制");
+                }
+                if (home && data.preview && !data.closing && data.modal==lab::none && data.selected==io.target && data.nav_request==io.started_at) {
+                    if (!reply.pdf.empty()) pdf=std::move(reply.pdf);
+                    if (!reply.music.empty()) {
+                        dock.dismiss();
+                        song=reply.music;
+                        song.file_id=io.target;
+                    }
+                    if (!reply.video.empty() && stage==lab::stopped && data.movie_focused()) {
+                        if (dock.playing) dock.stop();
+                        lab::movie_id=io.target;
+                        cine::start_video(std::move(reply.video));
+                        route_movie(lab::local_movie);
+                    }
+                }
+            })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: dismissing, delay_ms: sheet_unmount_delay(), on_timeout: {
+                dismissing=false;
+                if (ending_session) {
+                    ending_session=false; data.modal=lab::none; data.revealed=false;
+                    if (io.blocked() || io.active()) { data.announce("请等当前操作完成后再退出"); return; }
+                    if (!io.save_transfers(data)) return;
+                    if (stage!=lab::stopped) { lab::stop_movie(); route_movie(lab::stopped); }
+                    dock.dismiss();
+                    data.announce("正在退出登录…");
+                    lab::end_art(); signout=station::sign_out();
+                    return;
+                }
+                if (data.modal==lab::quick_view) {
+                    data=lab::change(data,lab::panel,lab::none);
+                    return;
+                }
+                data.prefs=pending;
+                auto_update=data.prefs.auto_update;
+                io.configure(data.prefs);
+                lab::motion_mode=data.prefs.motion;
+                daylight=light_home(data.prefs.theme);
+                station::set_motion(window,!lab::animated());
+                station::set_viewer_motion_ms(lab::duration(500));
+                data=lab::change(data,lab::panel,lab::none);
+            })
+        }
+        PdfFilePicker(request: io.picker, finish: { (result) =>
+            if (io.action==lab::local_pdf && !result.file.empty()) pdf=relaypdf::Source{result.file};
+            io.picked(data,std::move(result));
+        })
+        if (restoring.active() || frame.width <= 0) {
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .vertical, main: .center, cross: .center, gap: 14)
+                Wordmark()
+                Row(gap: 7) {
+                    SvgGlyph(icon: station::icons::loading(), size: 18.0f)
+                    Text(content: "正在恢复会话…", muted: true)
+                }
+            }
+            node {
+                layout(width: .fill, height: 61)
+                linear(axis: .horizontal, cross: .stretch)
+                node { layout(grow: 1, height: .fill) window_drag() }
+                WindowControls()
+            }
+        } else {
+            SheetZoom(presented: presented || asking || mode.overlay || (home_overlay_active(data.modal) && !folding_overlay),
+                      changed: { (v) => blur=v; }) {
+                DesktopScene(home: home, flying: flying, frame: frame, docked: dock.docked(), extra_space: !mode.extra_tab().empty(),
+                           overlay_controls: mode.overlay || home_overlay_active(data.modal),
+                           paused: mode.open || asking || data.modal!=lab::none || !song.empty() || !pdf.empty() || sheet!=AccountSheet::closed,
+                           checking: probe.active(), online: service_online, service_detail: service_detail,
+                           on_check_service: { if (!probe.active()) probe=station::test_connection(); },
+                           on_settled: {
+                               flying=false;
+                               if (!home) {
+                                   account.clear(); mode=station::WorkspaceMode{}; daylight=false; data=lab::Library{}; pending=lab::Preferences{};
+                                   io=lab::HomeJobs{}; lab::reset_catalog(); ++login_focus;
+                                   station::set_motion(window,false);
+                               }
+                           }) {
+                    WorkspaceLayers(mode: mode, account: account, cover: { (v) => mode.overlay=v; },
+                                         revoked: { (expired) =>
+                                             mode=station::WorkspaceMode{};
+                                             if (!expired) { data.announce("当前账号无管理权限"); return; }
+                                             if (!home || signout.active()) return;
+                                             expired_notice=true;
+                                             io.save_transfers(data);
+                                             dock.dismiss();
+                                             lab::end_art();
+                                             signout=station::sign_out();
+                                         },
+                               data: data, frame: frame, minimize: { (p) => dock=p; },
+                                     stage: stage, blur: blur, dismissing: dismissing,
+                                     song: song, pdf: pdf, home: home,
+                                     act: { (a,i) =>
+                                         if (!home || signout.active() || !song.empty() || !pdf.empty()) return;
+                                         if (a==lab::play_music && dock.matches(i) && data.music_focused() &&
+                                             data.selected==i && data.modal==lab::none && !io.blocked() && stage==lab::stopped) {
+                                             data.revealed=false;
+                                             song=dock.restore();
+                                         } else io.handle(data,a,i,stage);
+                                     },
+                                     search: { (v) => data=lab::search(data,v); },
+                                     create: { (name) => io.create(data,name); },
+                                     zoom: { (v) => frame.expanded=v; },
+                                     route_movie: { (v) => if(v==lab::stopped) ++data.nav_request; route_movie(v); },
+                                     present: { presented=true; },
+                                     fold_overlay: { (v) => folding_overlay=v; },
+                                     close_quick: { presented=false; dismissing=true; },
+                                     apply: { (p) =>
+                                         pending=p;
+                                         data.revealed=false;
+                                         data.prefs.restrict_to(p);
+                                         io.configure(data.prefs);
+                                         io.sync_transfers(data);
+                                         if (!p.background_music) dock.dismiss();
+                                         presented=false;
+                                         dismissing=true;
+                                     },
+                                     sign_out: {
+                                         if (!home || flying || signout.active() || dismissing) return;
+                                         ending_session=true; presented=false; dismissing=true;
+                                     },
+                                     expand: { (v) => frame.viewer_progress=v; },
+                                     closed: { pdf=relaypdf::Source{}; song=music::Source{}; frame.viewer_progress=0.f; ++data.nav_request; },
+                               receiving: home && !mode.open && !flying && !signout.active() && !presented && !dismissing && !close_prompt && !asking &&
+                                    stage==lab::stopped && song.empty() && pdf.empty() && io.accepts_drop(data),
+                                  aiming: { (y) => data.tag_aim=y; },
+                                  dropped: { (e) =>
+                                      if (home && !mode.open && !flying && !signout.active() && stage==lab::stopped && song.empty() && pdf.empty())
+                                          io.dropped(data,e.paths,e.tag.id,e.needs_scan());
+                                  })
+                    login {
+                        for (visible in std::array{!home || flying}) key(visible) {
+                            if (visible) {
+                                LoginPage(expired: expired_notice, compact: compact_login(frame.width), flying: flying, focus_request: login_focus,
+                                          checking: probe.active(), online: service_online, service_detail: service_detail,
+                                          sheet: sheet, softness: blur, on_presented: { (v) => presented = v; },
+                                          on_sheet_change: { (mode) => sheet = mode; },
+                                          on_check_service: { if (!probe.active()) probe = station::test_connection(); },
+                                          on_authenticated: { (name) =>
+                                              account = name;
+                                              mode.begin(); expired_notice=false; data=io.begin(account,window); daylight=light_home(data.prefs.theme); lab::begin_art();
+                                              station::set_motion(window,!lab::animated());
+                                              station::set_viewer_motion_ms(lab::duration(500));
+                                              service_online = true;
+                                              service_detail.clear();
+                                              flying = true;
+                                              home = true;
+                                          })
+                            }
+                        }
+                    }
+                }
+                HomeDeck(data: data, frame: frame, home: home, flying: flying, stage: stage,
+                         mode: mode,
+                         viewer: !pdf.empty() ? 2 : !song.empty() ? 1 : 0, player: dock,
+                         appearance: { (v) => if (data.prefs.theme==2) daylight=v; },
+                         zoom: { (v) => frame.expanded=v; }, cinema: { (v) => frame.cinema=v; }, photo: { (v) => frame.photo=v; },
+                         recall: { (v) => frame.returning=v; if(v) data=lab::restore_movie(data); },
+                         route_movie: { (v) => route_movie(v); },
+                         pulse: { if (dock.playing) dock.advance(); }, toggle: {
+                             if (stage==lab::stopped) dock.toggle();
+                             else data.announce("请先关闭视频再继续播放音乐");
+                         },
+                         stop: { dock.stop(); }, dismiss: { dock.dismiss(); },
+                         restore: {
+                             if (stage!=lab::stopped) { data.announce("请先关闭视频再返回音乐播放器"); return; }
+                             if (home && dock.docked() && song.empty() && pdf.empty() && data.modal==lab::none && !signout.active() && !io.blocked()) {
+                                 data.revealed=false;
+                                 song=dock.restore();
+                             }
+                         },
+                         act: { (a,i) =>
+                             if (!home || signout.active() || mode.overlay) return;
+                             if (a==lab::switch_space) {
+                                 if (i==2) {
+                                     if (io.blocked() || io.scan.active() || data.modal!=lab::none || data.preview ||
+                                         stage!=lab::stopped || frame.expansion()!=0 || !pdf.empty() || !song.empty()) return;
+                                     mode.enter(); return;
+                                 }
+                                 mode.open=false;
+                             }
+                             if (!mode.open) io.handle(data,a,i,stage);
+                         })
+            }
+        }
+        WindowPrompts(options: relay_update::PromptOptions{auto_update,close_prompt,data.transfer_count+data.transfer_errors,blur,
+                                    restoring.active() || signout.active() || flying || dismissing || folding_overlay || mode.overlay ||
+                                    data.preview || sheet!=AccountSheet::closed || stage!=lab::stopped || !song.empty() || !pdf.empty() ||
+                                    io.blocked() || relaypdf::picker_active() ? 0 :
+                                    data.modal==lab::preferences ? 1 : data.modal==lab::none && !presented && !mode.open ? 2 : 0},
+                      zoom: { (v) => asking=v; }, finish: { (mode,remember) =>
+                          if (remember && mode>0) { data.prefs.close_mode=mode; pending.close_mode=mode; }
+                          close_choice(mode==2 ? 3 : 0);
+                          if (mode==2) window.request_close();
+                      })
+    }
+}
+
+@Application(theme: station_theme()) FileStation {
+    @State stage: Int = lab::stopped
+    // 0 idle, 1 asking, 2 tray unavailable, 3 confirmed exit, 4 save failed.
+    @State close_prompt: Int = 0
+    Window(title: station::client_title, style: .borderless, resizable: true,
+           initial_width: 1200, initial_height: 812, min_width: station::min_client_width, min_height: station::min_client_height,
+           on_close_requested: { (close) =>
+               if (relay_update::ready()) {
+                   if (close_prompt || relaypdf::picker_active() || !relaypdf::confirm_exit() || !station::save_workspace_transfers()) {
+                       close.cancel(); relay_update::cancel_exit();
+                   }
+                   return;
+               }
+               if (close_prompt==3 || station::take_tray_exit()) {
+                   if (close_prompt!=3 && !relaypdf::confirm_exit()) { close.cancel(); return; }
+                   if (!station::save_workspace_transfers()) { close.cancel(); close_prompt=4; }
+                   return;
+               }
+               if (close_prompt || relaypdf::picker_active()) { close.cancel(); return; }
+               const auto prefs=lab::load_desktop_preferences();
+               if (prefs.close_mode==2) {
+                   if (!relaypdf::confirm_exit()) { close.cancel(); return; }
+                   if (!station::save_workspace_transfers()) { close.cancel(); close_prompt=4; }
+                   return;
+               }
+               close.cancel();
+               if (prefs.close_mode==1) {
+                   if (!station::hide_to_tray(window,prefs.tray_notifications)) close_prompt=2;
+               } else close_prompt=1;
+           },
+           on_closed: { relay_update::shutdown(); station::tray_shutdown(); stage = lab::stopped; rehearsal::close_input(); lab::end_art(); lab::stop_movie(); }) {
+        RootPage(stage: stage, close_prompt: close_prompt, close_choice: { (v) => close_prompt=v; }, route_movie: { (v) => stage = v; })
+    }
+    if (stage >= lab::opening_window) {
+        Window(title: "什么寄吧 · 视频播放器", style: .borderless, resizable: true,
+               initial_display: lab::flight_display(), initial_x: lab::flight_x(), initial_y: lab::flight_y(),
+               initial_width: lab::flight_width(), initial_height: lab::flight_height(),
+               min_width: stage == lab::independent ? 760 : 1, min_height: stage == lab::independent ? 436 : 1,
+               theme: UITheme::dark_theme(), background: Color(0.016,0.02,0.035,1),
+               on_close_requested: { (close) =>
+                   if (stage >= lab::opening_window) close.cancel();
+                   if (stage == lab::independent || stage == lab::taking_off) { lab::wake_home(); stage = lab::recalling; }
+               }) {
+            MovieWindow(stage: stage, route_movie: { (v) => stage = v; })
+        }
+    }
+}

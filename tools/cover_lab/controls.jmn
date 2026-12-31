@@ -1,0 +1,209 @@
+import "std"
+import cpp "window_chrome.h"
+import "../../ui/station_style.jmn"
+import "../../ui/motion_style.jmn"
+import "../video_lab/controls.jmn"
+import cpp "../cover_lab/catalog.h"
+
+@View CoverChoice {
+    let index: Int
+    let cell: Float
+    let chosen: Bool
+    let compact: Bool = false
+    @Event choose: () -> Void
+    @State hot: Bool = false
+    @State down: Bool = false
+    @State action: Int = 0
+    @State done: Int = 0
+    @State phase: Int = 1
+    node {
+        layout(width: cell, height: compact ? 30 : 38)
+        linear(axis: .horizontal, main: .center, cross: .center, gap: compact ? 5 : 7)
+        paint(color: pearl(hot && !chosen ? .10f : 0.f), radius: compact ? 10 : 12)
+        transition(background_color: TweenSpec::ease_out(.14f))
+        cursor(style: .hand)
+        input(on_state: { (h,p) => if (h && !hot) ++action; hot = h; down = p; },
+              on_click: { choose(); })
+        node {
+            layout(width: compact ? 17 : 19, height: compact ? 17 : 19)
+            stack(h: .center, v: .center)
+            hit_test(policy: .none)
+            for (ms in std::array{80,240,360,action_icon_ms()}) key(ms) {
+                node {
+                    layout(width: 0, height: 0)
+                    timer(enabled: action != done, restart: action, delay_ms: ms, on_timeout: {
+                        if (ms == action_icon_ms()) { done = action; phase = 1; }
+                        else phase = ms == 80 ? 2 : ms == 240 ? 3 : 4;
+                    })
+                }
+            }
+            node {
+                layout(width: compact ? 17 : 19, height: compact ? 17 : 19)
+                image(source: covers::symbol(index,chosen), fit: .contain, radius: 0)
+                transform(translate_y: index == 0 || index == 5 ? -3.f*cine::gesture(action == done ? 0 : phase) : 0.f,
+                          rotation_deg: (index == 1 ? 84.f : index == 2 ? -19.f : index == 3 ? 12.f : 0.f)*cine::gesture(action == done ? 0 : phase),
+                          scale_x: down ? .88f : index == 4 ? 1.f+.14f*cine::gesture(action == done ? 0 : phase) : 1.f,
+                          scale_y: down ? .88f : 1.f)
+                transition(default_motion: TweenSpec::ease_out(phase == 1 ? .08f : phase == 2 ? .16f : .12f))
+            }
+        }
+        if (cell >= 65.f) {
+            Text(content: covers::style(index), size: compact ? 14.f : 15.f, weight: 600, color: chosen ? midnight() : white_ink())
+        }
+    }
+}
+
+func cover_cell(width: Float) -> Float { return width < 754 ? 76.f : 94.f; }
+
+@View CoverTabs {
+    let mode: Int
+    let cell: Float
+    let panels: Bool = false
+    let compact: Bool = false
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: cell*3, height: compact ? 30 : 38)
+        stack(h: .start, v: .center)
+        node {
+            layout(width: cell, height: .fill)
+            paint(color: panels ? signal() : white_ink(), radius: compact ? 10 : 12)
+            transform(translate_x: cell*mode)
+            transition(translate_x: SpringSpec{490.f,32.f,1.f})
+        }
+        node {
+            linear(axis: .horizontal)
+            for (i in std::array{0,1,2}) key(i) {
+                Tooltip(text: cell < 65.f ? covers::style(panels ? i+3 : i) : "", placement: .top, delay_ms: hover_delay_ms()) {
+                    CoverChoice(index: panels ? i+3 : i, cell: cell, compact: compact,
+                                chosen: mode == i, choose: { choose(i); })
+                }
+            }
+        }
+    }
+}
+
+@View LabHeader {
+    let title: String = "封面实验室"
+    let show_picker: Bool = true
+    let embedded: Bool = false
+    @Event back: () -> Void
+    let subtitle: String = "静音动效预览"
+    let width: Float
+    let mode: Int
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: .fill, height: 94, pad_x: width < 800 ? 20 : 34)
+        stack(h: .center, v: .center)
+        node {
+            layout(width: .fill, height: 66)
+            linear(axis: .horizontal, cross: .center)
+            node {
+                layout(grow: 1, height: .fill)
+                linear(axis: .horizontal, gap: 13, cross: .center)
+                if (embedded) {
+                    PlayerSurface(width: 42, height: 42, radius: 14) {
+                        Tool(id: cine::left_arrow, hint: "返回文件   Esc", span: 34, top: true, size: 20, click: { back(); })
+                    }
+                } else {
+                    PlayerSurface(width: 42, height: 42, radius: 14) {
+                        RelayMark(size: 25, ink: signal())
+                    }
+                }
+                if (!show_picker || width >= 754) {
+                    node {
+                        linear(axis: .vertical, gap: 1)
+                        Text(content: title, size: 18.f, weight: 600, color: white_ink())
+                        Text(content: subtitle, size: 12.f, color: pearl(.68f))
+                    }
+                }
+                node { layout(grow: 1, height: .fill) window_drag() }
+            }
+            PlayerSurface(width: window.is_fullscreen() ? 50 : 128, height: 44, radius: 15) {
+                Row(gap: 4) {
+                    Tool(id: window.is_fullscreen() ? cine::shrink : cine::expand,
+                         hint: window.is_fullscreen() ? "退出全屏   Esc" : "全屏   F", span: 34, top: true, size: 18,
+                         click: { station::toggle_fullscreen(window); })
+                    if (!window.is_fullscreen()) {
+                        DividerLine()
+                        Tool(id: cine::minimize, hint: "最小化", span: 32, size: 19, top: true, click: { window.minimize(); })
+                        Tool(id: cine::close_window, hint: embedded ? "关闭播放器" : "关闭", span: 32, size: 18, top: true,
+                             click: { if (embedded) back(); else window.request_close(); })
+                    }
+                }
+            }
+        }
+        if (show_picker) {
+            PlayerSurface(width: cover_cell(width)*3+12, height: 50, radius: 18) {
+                CoverTabs(mode: mode, cell: cover_cell(width), choose: { (i) => choose(i); })
+            }
+        }
+    }
+}
+
+@View CoverSwatch {
+    let id: Int
+    let selected: Bool
+    let small: Bool
+    @Event choose: () -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    Tooltip(text: covers::title(id), delay_ms: hover_delay_ms(), placement: .top) {
+        node {
+            layout(width: small ? 42 : 56, height: small ? 42 : 56)
+            stack(h: .center, v: .center)
+            cursor(style: .hand)
+            input(on_state: { (h,p) => over = h; held = p; }, on_click: { choose(); })
+            node {
+                layout(width: .fill, height: .fill)
+                border(color: selected ? signal() : pearl(over ? .6f : .0f), width: 2, radius: small ? 12 : 15)
+                transform(scale_x: selected ? 1.f : .91f, scale_y: selected ? 1.f : .91f)
+                transition(default_motion: SpringSpec::snappy())
+            }
+            node {
+                layout(width: small ? 34 : 47, height: small ? 34 : 47)
+                image(source: covers::art(id).flat(), fit: .cover, radius: small ? 8 : 11)
+                layer(opacity: selected || over ? 1.f : .69f)
+                transform(translate_y: over && !selected ? -4.f : 0.f, scale_x: held ? .93f : 1.f, scale_y: held ? .93f : 1.f)
+                transition(default_motion: SpringSpec::snappy(), opacity: TweenSpec::ease_out(.14f))
+            }
+        }
+    }
+}
+
+@View LabDock {
+    let width: Float
+    let selected: Int
+    let mode: Int
+    let playing: Bool
+    @Event toggle: () -> Void
+    @Event step: (Int) -> Void
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: .fill, height: 122, pad_x: width < 800 ? 24 : 46)
+        stack(h: .center, v: .center)
+        node {
+            layout(width: .fill)
+            linear(axis: .horizontal, cross: .center)
+            node {
+                linear(axis: .vertical, gap: 4)
+                Text(content: covers::title(selected), color: white_ink(), size: width < 754 ? 20.f : 25.f, weight: 600)
+                Text(content: width < 754 ? "静音动效预览" : covers::tip(mode,playing), color: pearl(.72f), size: 13.5f)
+            }
+            node { layout(grow: 1) }
+            node {
+                linear(axis: .horizontal, gap: width < 754 ? 5 : 9)
+                for (index in std::array{0,1,2}) key(index) {
+                    CoverSwatch(id: index, selected: selected == index, small: width < 754, choose: { choose(index); })
+                }
+            }
+        }
+        PlayerSurface(width: 210, height: 76, radius: 26) {
+            Row(gap: 13) {
+                Tool(id: cine::previous_frame, span: 44, size: 24, hint: "上一张   ←", click: { step(-1); })
+                Tool(id: playing ? cine::pause_icon : cine::play_icon, bright: true, size: 27, span: 54,
+                     hint: playing ? "暂停动效   Space" : "继续动效   Space", click: { toggle(); })
+                Tool(id: cine::next_frame, span: 44, size: 24, hint: "下一张   →", click: { step(1); })
+            }
+        }
+    }
+}

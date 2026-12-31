@@ -1,0 +1,108 @@
+import "std"
+import "controls.jmn"
+import "../../ui/music/player_frame.jmn"
+import "../../ui/music/album_cover.jmn"
+import "../../ui/music/music_controls.jmn"
+import "../../ui/elastic_rail.jmn"
+import "../../ui/station_style.jmn"
+import "../video_lab/controls.jmn"
+import cpp "quick_media.h"
+import cpp "quick_source.h"
+import cpp "playback_session.h"
+
+// Keep the full players' controls and time axis, but leave arrow keys and
+// Space to the sheet. Only the keyed preview owns this decoder.
+@View QuickPlayer {
+    @Context daylight: Bool = false
+    let source: lab::QuickSource
+    let music: Bool
+    let closing: Bool
+    @Event reveal: () -> Void
+    @State player: lab::QuickMedia
+    @State pulse: Int = 0
+    @State width: Float = 400.f
+    @State side: Float = 130.f
+    @State span: Float = 1.f
+    @State scrub: Float = -1.f
+    MusicPlayerFrame {
+        node {
+            layout(width: .fill, height: .fill, pad_bottom: 10, on_resize: { (w,h) => width=w; })
+            linear(axis: .vertical, cross: .center, gap: 8)
+            hit_test(policy: closing ? .none : .passthrough)
+            timer(enabled: !closing && player.error.empty(), restart: pulse,
+                  delay_ms: !pulse ? 0 : !player.playing ? 65 : music ? 42 : 16, on_timeout: {
+                if (!closing) {
+                    const bool opening = !player.ready;
+                    if (!pulse) {
+                        if (music) player.start_music(source.track);
+                        else player.start_video(source.movie);
+                    }
+                    player.poll();
+                    if (opening && (player.ready || !player.error.empty())) reveal();
+                    ++pulse;
+                }
+            })
+            node {
+                // Silence immediately, retain the last picture until the
+                // sheet finishes shrinking, then release the keyed session.
+                timer(enabled: closing, on_timeout: {
+                    if (player.audio && !player.muted) player.mute();
+                    if (player.playing) player.toggle();
+                })
+                layout(width: .fill, grow: 1, min_height: 0, on_resize: { (w,h) => side=std::clamp(std::min(w*.48f,h*.79f),1.f,260.f); })
+                stack(h: .center, v: .center)
+                clip(enabled: true, radius: 0)
+                if (!player.error.empty()) {
+                    Text(content: player.error, color: home_muted(daylight), max_lines: 2, size: 14.f)
+                } else if (player.ready && music) {
+                    AlbumCover(art: covers::art(0), style: album::vinyl, side: side,
+                               active: !closing, playing: player.playing, reduced: !lab::animated() || covers::reduced(),
+                               toggle: { player.toggle(); }, wake: {})
+                } else if (player.ready) {
+                    node {
+                        layout(width: .fill, height: .fill)
+                        image(source: player.image(), fit: .contain, radius: 0)
+                        cursor(style: .hand)
+                        input(on_click: { player.toggle(); })
+                    }
+                }
+            }
+            if (player.error.empty()) {
+                node {
+                    layout(width: .fill, height: 52)
+                    stack(h: .center, v: .center)
+                    layer(opacity: player.ready ? 1.f : 0.f)
+                    transform(scale_x: player.ready ? 1.f : .94f, scale_y: player.ready ? 1.f : .94f)
+                    transition(default_motion: lab_ease(220,0))
+                    hit_test(policy: player.ready ? .passthrough : .none)
+                    PlayerSurface(width: std::max(width-24.f,1.f), height: 52, radius: 17) {
+                        node {
+                            layout(width: .fill, height: .fill, pad_x: 9)
+                            linear(axis: .horizontal, cross: .center, gap: 10)
+                            Tool(id: player.playing ? cine::pause_icon : cine::play_icon, bright: true, span: 36, size: 18,
+                                 hint: player.playing ? "暂停" : "播放", click: { player.toggle(); })
+                            Timecode(time: scrub >= 0 ? scrub*player.duration : player.seconds)
+                            node {
+                                layout(grow: 1, min_width: 1, margin_left: 9, margin_right: 9, height: 36,
+                                       on_resize: { (w,h) => span=std::max(1.f,w); })
+                                stack(h: .center, v: .center)
+                                ElasticRail(span: span, value: player.duration > 0 ? player.seconds/player.duration : 0.f,
+                                            timeline: true, tint: signal(), grip: signal(), enabled: player.duration > 0,
+                                            change: { (v) => scrub=v; },
+                                            grab: { (held) =>
+                                                if (!held && scrub >= 0) player.seek(scrub*player.duration);
+                                                scrub=-1.f;
+                                            })
+                            }
+                            Timecode(time: player.duration, quiet: true)
+                            DividerLine()
+                            Tool(sound_level: player.muted || !player.audio ? 0 : 3, size: 21, span: 34,
+                                 enabled: player.audio, hint: !player.audio ? "无音轨" : player.muted ? "取消静音" : "静音",
+                                 click: { player.mute(); })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

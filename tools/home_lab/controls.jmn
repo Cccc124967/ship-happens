@@ -1,0 +1,157 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/svg_icon.jmn"
+import cpp "catalog.h"
+
+func plain() -> Color { return Color(0,0,0,0); }
+func shade(light: Bool) -> Color { return light ? Color(0.07,0.10,0.24,0.07) : Color(1,1,1,0.08); }
+// Scale the preview transition and its completion timer together. SVG gestures
+// retain their 480 ms duration in both animated modes.
+func lab_seconds(ms: Int) -> Float { return lab::duration(ms)/1000.0f; }
+func lab_ease(ms: Int, delay: Int) -> TweenSpec {
+    return TweenSpec::ease_out(lab_seconds(ms),lab_seconds(delay));
+}
+func lab_motion() -> TweenSpec { return TweenSpec::bezier(lab_seconds(320),0.15f,0.0f,0.20f,1.0f); }
+func browse_ms() -> Int { return lab::duration(380); }
+func browse_motion() -> TweenSpec {
+    return TweenSpec::bezier(browse_ms()/1000.0f,0.13f,0,0.23f,1);
+}
+
+@View LabAction {
+    @Context daylight: Bool = false
+    let icon: station::SvgIcon
+    let title: String = ""
+    let hint: String = ""
+    let light: Bool = false
+    let bright: Bool = false
+    let quiet: Bool = false
+    let danger: Bool = false
+    let selected: Bool = false
+    let small: Bool = false
+    let enabled: Bool = true
+    let focus_request: Int = 0
+    // Buttons inside a keyboard-owned sheet can leave focus on that sheet.
+    let focusable: Bool = true
+    let tilt: Float = 0.0f
+    let lift: Float = -2.5f
+    @Event on_click: () -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    @State ring: Bool = false
+    @State phase: Int = 0
+    Tooltip(text: hint, delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: title.empty() ? (small ? 32 : 40) : .auto, height: small ? 32 : 40,
+                   pad_x: title.empty() ? 0 : small ? 9 : 15)
+            linear(axis: .horizontal, gap: 7, main: .center, cross: .center)
+            paint(color: danger ? (over ? Color(1,0.44,0.49,0.23) : Color(1,0.44,0.49,0.12)) : bright ? (over ? Color(0.85,1,0.68,1) : signal()) : selected || over || held ? shade(light || daylight) : plain(), radius: small ? 9 : 12)
+            border(color: ring ? indigo() : plain(), width: 2, radius: small ? 9 : 12)
+            layer(opacity: !enabled ? 0.40f : quiet && !ring && !over ? 0.52f : 1.0f)
+            transform(scale_x: held && lab::animated() ? 0.94f : 1.0f, scale_y: held && lab::animated() ? 0.94f : 1.0f)
+            transition(default_motion: lab_ease(held ? 110 : 140,0), width: lab_ease(0,0), height: lab_ease(0,0))
+            cursor(style: enabled ? .hand : .arrow)
+            focus(enabled: enabled && focusable, request: focus_request, on_state: { (f,v) =>
+                ring = f && v;
+                if (ring && lab::animated()) phase = 1;
+            })
+            input(enabled: enabled, on_state: { (h,p) =>
+                if (h && !over && lab::animated()) phase = 1;
+                over = h;
+                held = p;
+            }, on_click: { if (enabled) on_click(); })
+            // One 480 ms gesture, including the anticipation and settling phases.
+            timer(enabled: phase > 0, restart: phase, delay_ms: phase == 1 ? 80 : phase == 2 ? 160 : 240,
+                  on_timeout: { phase = !lab::animated() || phase == 3 ? 0 : phase + 1; })
+            node {
+                layout(width: small ? 18 : 20, height: small ? 18 : 20)
+                image(source: icon.moving, fit: .contain, radius: 0)
+                hit_test(policy: .none)
+                transform(translate_y: phase == 1 ? -lift * 0.34f : phase == 2 ? lift : 0.0f,
+                          rotation_deg: phase == 1 ? -tilt * 0.32f : phase == 2 ? tilt : 0.0f,
+                          scale_x: phase == 1 ? 0.90f : phase == 2 ? 1.12f : 1.0f,
+                          scale_y: phase == 1 ? 0.90f : phase == 2 ? 1.12f : 1.0f)
+                transition(default_motion: TweenSpec::bezier(phase == 1 ? 0.08 : phase == 2 ? 0.16 : 0.24,0.2f,0,0.18f,1),
+                           width: lab_ease(0,0), height: lab_ease(0,0))
+            }
+            if (!title.empty()) {
+                Text(content: title, size: small ? 13.0f : 14.0f, weight: 600, wrap: .none, color: danger ? home_danger(daylight) : home_ink(light || bright || daylight))
+            }
+        }
+    }
+}
+
+@View FileStar {
+    @Context daylight: Bool = false
+    let saved: Bool
+    let light: Bool
+    @Event toggle: () -> Void
+    LabAction(icon: saved ? lab::glyph_saved(light || daylight) : lab::glyph_star(light || daylight), light: light, small: true,
+              hint: saved ? "取消收藏" : "收藏", tilt: 21, lift: -1, on_click: { toggle(); })
+}
+
+@View Artwork {
+    let id: Int
+    let radius: Float = 10.0f
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        clip(enabled: true, radius: radius)
+        hit_test(policy: .none)
+        image(source: lab::cover(id), fit: .cover, radius: 0)
+    }
+}
+
+// The selector is part of the preview window's title bar.
+@View LayoutPicker {
+    @Context daylight: Bool = false
+    let page: Int
+    let motion: Int
+    let narrow: Bool
+    @Event choose: (Int) -> Void
+    node {
+        layout(height: 46, width: narrow ? 143 : 290, pad: 4)
+        stack(h: .start, v: .center)
+        paint(color: home_surface(daylight), radius: 15)
+        border(color: Color(1,1,1,0.06), width: 1, radius: 15)
+        for (stride in std::array{narrow ? 45.0f : 94.0f}) key(stride) {
+            node {
+                layout(width: stride, height: 38)
+                paint(color: daylight ? home_selection(true) : white_ink(), radius: 11)
+                transform(translate_x: page * stride)
+                transition(translate_x: motion == 2 ? lab_ease(0,0) : lab_motion())
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .horizontal, cross: .stretch)
+            for (i in std::array{0,1,2}) key(i) {
+                ModeChoice(index: i, active: page == i, narrow: narrow, on_click: { choose(i); })
+            }
+        }
+    }
+}
+
+@View ModeChoice {
+    @Context daylight: Bool = false
+    let index: Int
+    let active: Bool
+    let narrow: Bool
+    @Event on_click: () -> Void
+    @State over: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(width: narrow ? 45 : 94, height: .fill)
+        linear(axis: .horizontal, gap: 8, cross: .center, main: .center)
+        paint(color: !active && over ? home_rule(daylight) : plain(), radius: 11)
+        border(color: ring ? indigo() : plain(), width: 2, radius: 11)
+        transition(background_color: lab_ease(over ? 140 : 160,0))
+        focus(on_state: { (f,v) => ring = f && v; })
+        cursor(style: .hand)
+        input(on_state: { (h,p) => over = h; }, on_click: { on_click(); })
+        SvgGlyph(icon: index == 0 ? lab::glyph_list(active || daylight) : index == 1 ? lab::glyph_grid(active || daylight) : lab::glyph_photo(active || daylight), size: 18.0f)
+        if (!narrow) {
+            Text(content: lab::view_title(index), size: 14.0f, weight: 600, color: active && daylight ? indigo() : home_ink(active || daylight))
+        }
+    }
+}

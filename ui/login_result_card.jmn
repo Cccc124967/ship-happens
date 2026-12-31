@@ -1,0 +1,38 @@
+import "std"
+
+func login_phase_ms() -> Int { return 500; }
+
+@View LoginResultCard {
+    let success: Bool
+    let message: String
+    let rise_ms: Int = login_phase_ms()
+    let exit_ms: Int = login_phase_ms()
+    @Event on_finished: () -> Void
+    @State moving: Bool = false
+    node {
+        layout(width: .fill, max_width: success ? 220 : 308)
+        hit_test(policy: .none)
+        transform(translate_y: moving ? 0.0f : 144.0f)
+        layer(opacity: moving ? 1.0f : 0.0f)
+        transition(default_motion: TweenSpec::ease_out(rise_ms / 1000.0))
+        timer(enabled: !moving, on_timeout: { moving = true; })
+        node {
+            layout(width: .fill, min_height: 56, pad_x: 16, pad_y: 12)
+            linear(axis: .horizontal, main: success ? .center : .start, cross: .center, gap: 12)
+            paint(color: success ? Color(0.94,0.99,0.96,1) : Color(1,0.96,0.96,1), radius: 10)
+            border(color: success ? Color(0.12,0.55,0.32,1) : Color(0.78,0.22,0.28,1), width: 2, radius: 10)
+            // Both motions start together. The exit curve starts at zero speed when the rise ends.
+            transform(translate_y: moving ? -108.0f : 0.0f)
+            layer(opacity: moving ? 0.0f : 1.0f)
+            transition(default_motion: TweenSpec::bezier(exit_ms / 1000.0, 0.3333f, 0, 0.6667f, 0, rise_ms / 1000.0))
+            timer(enabled: moving, delay_ms: rise_ms + exit_ms, on_timeout: { on_finished(); })
+            Text(content: success ? "\uE73E" : "\uE783", family: "Segoe MDL2 Assets", size: 19.0f,
+                 color: success ? Color(0.08,0.43,0.24,1) : Color(0.67,0.14,0.20,1))
+            node {
+                layout(grow: success ? 0 : 1)
+                Text(content: message, size: 15.0f, weight: 600, max_lines: 3, overflow: .ellipsis,
+                     color: success ? Color(0.08,0.32,0.19,1) : Color(0.49,0.12,0.17,1))
+            }
+        }
+    }
+}

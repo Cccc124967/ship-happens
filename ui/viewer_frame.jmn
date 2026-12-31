@@ -1,0 +1,39 @@
+import "std"
+
+// A single progress track drives the two home bars and the viewer.
+// HomeFrame.content keeps the file list mounted below the transparent frame.
+@View ViewerFrame {
+    let closing: Bool
+    let reduced: Bool = false
+    @Content children
+    @Event expand: (Float) -> Void
+    @Event closed: () -> Void
+    @State entered: Bool = false
+    @State progress: Float = 0.f
+    @State room: Float = 0.f
+    node {
+        layout(width: .fill, height: .fill, on_resize: { (w,h) => room = h; })
+        stack(h: .center, v: .center)
+        hit_test(policy: .opaque)
+        timer(enabled: !entered, on_timeout: { entered = true; })
+        node {
+            layout(width: entered && !closing ? 100 : 0, height: 0, on_resize: { (w,h) =>
+                progress = std::clamp(w*.01f,0.f,1.f);
+                expand(progress);
+            })
+            transition(width: reduced ? TweenSpec::linear(0) : TweenSpec::bezier(.50f,.10f,0.f,.24f,1.f))
+            timer(enabled: closing, delay_ms: reduced ? 0 : 500, on_timeout: { closed(); })
+        }
+        node {
+            // HomeFrame initially reserves 144 DIP at the top and 80 below.
+            // Keep the viewer at its final height throughout the reveal.
+            layout(width: .fill, height: std::max(485.f,room+224.f*(1.f-progress)))
+            stack(h: .center, v: .center)
+            hit_test(policy: !closing && progress >= .999f ? .passthrough : .none)
+            layer(opacity: progress)
+            transform(scale_x: .90f+.10f*progress, scale_y: .90f+.10f*progress)
+            content_filter(effects: [Blur(10.f*(1.f-progress))])
+            children()
+        }
+    }
+}

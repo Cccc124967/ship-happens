@@ -1,0 +1,124 @@
+import "std"
+import "controls.jmn"
+import "../video_lab/theater.jmn"
+import "../../ui/station_style.jmn"
+import cpp "movie_host.h"
+
+func film_motion() -> TweenSpec {
+    return TweenSpec::bezier(lab_seconds(lab::flight_ms),0.10f,0.f,0.24f,1.f);
+}
+
+// Both playback hosts use the same screen animation and keep Theater mounted.
+@View MediaStage {
+    let floating: Bool = false
+    let focused: Bool = false
+    let compact: Bool = false
+    let shortcuts: Int = 1
+    let traveling: Bool
+    @Event leave: () -> Void
+    @Event expand: () -> Void
+    @Event detach: () -> Void
+    @State moving: Bool = false
+    @State maximized: Bool = false
+    @State tick: Int = 0
+    node {
+        // A title-bar click gives focus to the maximize button. Request it
+        // back on a maximize/restore edge, never on every manual resize.
+        layout(width: .fill, height: .fill, on_resize: { (w,h) =>
+            if (focused) maximized = station::is_window_maximized(window);
+        })
+        stack(h: .center, v: .center)
+        timer(enabled: moving && !traveling, delay_ms: 12, restart: tick, on_timeout: {
+            moving = lab::advance_fullscreen(window);
+            ++tick;
+        })
+        Theater(embedded: true, floating: floating, focused: focused, mini: focused || compact,
+                shortcuts: shortcuts > 0 ? shortcuts*2 + int(maximized) : 0, traveling: traveling || moving,
+                screen: { moving = lab::begin_fullscreen(window,lab::duration(lab::flight_ms)); },
+                conceal: { (v) => lab::conceal_cursor(window,v); },
+                leave: { leave(); }, expand: { expand(); }, detach: { detach(); })
+    }
+}
+
+@View HomeMovie {
+    let stage: Int
+    let box: lab::MovieBox
+    let shortcuts: Int
+    let expanded: Bool
+    let progress: Float
+    @Event route_movie: (Int) -> Void
+    @Event zoom: (Bool) -> Void
+    @State ready: Bool = false
+    @State title: String = cine::read().title
+    node {
+        layout(width: box.width, height: box.height, margin_left: box.x, margin_top: 60.f*(1.f-progress))
+        stack(h: .center, v: .center)
+        clip(radius: 17.f*(1.f-progress))
+        paint(color: midnight(), radius: 17.f*(1.f-progress))
+        hit_test(policy: .opaque)
+        timer(enabled: !ready, on_timeout: { ready = true; })
+        layer(opacity: ready || stage != lab::local_movie ? 1.f : 0.f)
+        transition(opacity: lab_ease(135,0))
+        for (visible in std::array{stage == lab::local_movie || stage == lab::opening_window || stage == lab::landed}) key(visible) {
+            if (visible) {
+                MediaStage(focused: !expanded, shortcuts: shortcuts, compact: box.width < 760 || box.height < 436,
+                        traveling: stage != lab::local_movie || (expanded ? progress < 1.f : progress > 0.f),
+                        expand: { zoom(true); },
+                        leave: {
+                            if (expanded) zoom(false);
+                            else { lab::stop_movie(); route_movie(lab::stopped); }
+                        },
+                        detach: {
+                            if (stage == lab::local_movie) {
+                                lab::depart(window,box);
+                                route_movie(lab::opening_window);
+                            }
+                        })
+            } else {
+                node {
+                    layout(width: .fill, height: .fill)
+                    linear(axis: .vertical, main: .center, cross: .center, gap: 14)
+                    paint(color: dark_surface(), radius: 17)
+                    Text(content: std::string("独立窗口播放中  ·  ")+title, color: white_ink(), size: 16.f, weight: 600,
+                         max_lines: 1, wrap: .none, overflow: .ellipsis)
+                    LabAction(icon: lab::glyph_back(true), title: "收回视频", bright: true, enabled: stage == lab::independent,
+                              on_click: { route_movie(lab::recalling); })
+                }
+            }
+        }
+    }
+}
+
+@View MovieWindow {
+    let stage: Int
+    @Event route_movie: (Int) -> Void
+    @State tick: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: stage == lab::opening_window, delay_ms: 32, on_timeout: {
+            station::set_motion(window,!lab::animated());
+            route_movie(lab::taking_off);
+        })
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: stage == lab::taking_off || stage == lab::returning_movie, delay_ms: 12,
+                  restart: tick, on_timeout: {
+                const bool incoming = stage == lab::returning_movie;
+                if (lab::fly_window(window,incoming,lab::duration(lab::flight_ms)))
+                    route_movie(incoming ? lab::landed : lab::independent);
+                ++tick;
+            })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: stage == lab::landed, delay_ms: 70, on_timeout: {
+                cine::shutdown_subtitle_input();
+                route_movie(lab::local_movie);
+            })
+        }
+        MediaStage(floating: true, traveling: stage != lab::independent,
+                leave: { if (stage == lab::independent) { lab::wake_home(); route_movie(lab::recalling); } },
+                detach: { if (stage == lab::independent) { lab::wake_home(); route_movie(lab::recalling); } })
+    }
+}

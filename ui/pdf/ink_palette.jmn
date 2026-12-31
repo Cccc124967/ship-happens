@@ -1,0 +1,115 @@
+import "std"
+import "../station_style.jmn"
+import "../motion_style.jmn"
+import cpp "pdf_ink.h"
+
+func pdf_color(index: Int) -> Color {
+    const auto c=relaypdf::ink_color(index);
+    return Color(c.r/255.f,c.g/255.f,c.b/255.f,1);
+}
+
+func pdf_color_name(index: Int) -> String {
+    return std::array{"红色","黄色","天蓝","绿色","青色","靛蓝","紫色","黑色","白色"}.at(index);
+}
+
+@View PdfInkCell {
+    let index: Int
+    let chosen: Bool
+    @Event pick: () -> Void
+    @State hot: Bool = false
+    @State held: Bool = false
+    Tooltip(text: pdf_color_name(index), delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: 36, height: 36)
+            stack(h: .center, v: .center)
+            cursor(style: .hand)
+            input(on_state: { (h,p) => hot=h;held=p; }, on_click: { pick(); })
+            border(color: chosen ? signal() : hot ? white_ink() : Color(0,0,0,0), width: 1.5f, radius: 11)
+            node {
+                layout(width: 27, height: 27)
+                stack(h: .center, v: .center)
+                paint(color: pdf_color(index), radius: 8)
+                border(color: Color(1,1,1,.24), width: 1, radius: 8)
+                hit_test(policy: .none)
+                transform(scale_x: held ? .83f : hot ? 1.08f : 1.f, scale_y: held ? .83f : hot ? 1.08f : 1.f)
+                transition(default_motion: SpringSpec::snappy())
+                if (chosen) {
+                    node {
+                        layout(width: 7, height: 7)
+                        paint(color: index==8 || index==1 || index==4 ? midnight() : white_ink(), radius: 4)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View PdfInkButton {
+    let selected: Int
+    let opened: Bool
+    @Event show: () -> Void
+    @Event select_ink: (Int) -> Void
+    @State hot: Bool = false
+    @State held: Bool = false
+    @State shown: Bool = false
+    @State mounted: Bool = false
+    node {
+        layout(width: 36, height: 36)
+        stack(h: .center, v: .center)
+        Tooltip(text: "标注颜色 · "+pdf_color_name(selected), delay_ms: hover_delay_ms()) {
+            node {
+                layout(width: 36, height: 36)
+                stack(h: .center,v: .center)
+                cursor(style: .hand)
+                paint(color: hot || opened ? Color(.177,.223,.343,1) : Color(0,0,0,0), radius: 10)
+                input(on_state: { (h,p) => hot=h;held=p; }, on_click: { if(opened)select_ink(-1); else show(); })
+                transition(background_color: TweenSpec::ease_out(.14f))
+                node {
+                    layout(width: 20,height: 20)
+                    paint(color: pdf_color(selected), radius: 6)
+                    border(color: Color(1,1,1,.48),width: 1.2f, radius: 6)
+                    hit_test(policy: .none)
+                    transform(scale_x: held ? .85f : hot || opened ? 1.12f : 1.f,
+                              scale_y: held ? .85f : hot || opened ? 1.12f : 1.f)
+                    transition(default_motion: SpringSpec::snappy(), background_color: TweenSpec::ease_out(.14f))
+                }
+            }
+        }
+        timer(enabled: opened!=shown || (!opened && mounted), restart: opened ? 1 : shown ? 2 : 3,
+              delay_ms: opened || shown ? 0 : 155, on_timeout: {
+                  if(opened){ mounted=true;shown=true; }
+                  else if(shown)shown=false;
+                  else mounted=false;
+              })
+        if (opened || mounted) {
+            node {
+                layout(width: 132,height: 140,pad_bottom: 8)
+                popover(attach: .parent, kind: .transient, placement: .top, flip: true,
+                        on_dismiss: { if(opened)select_ink(-1); })
+                stack(h: .center,v: .start)
+                hit_test(policy: opened ? .opaque : .none)
+                node {
+                    layout(width: 132,height: 132,pad: 8)
+                    linear(axis: .vertical,gap: 4)
+                    paint(color: dark_surface(), radius: 17)
+                    border(color: Color(.54,.61,.81,.32), width: 1, radius: 17)
+                    shadow(color: Color(0,.01,.055,.42), radius: 17, blur: 20, offset_y: 6)
+                    layer(opacity: shown ? 1.f : 0.f)
+                    transform(scale_x: shown ? 1.f : .78f, scale_y: shown ? 1.f : .7f, pivot_x: .5f,pivot_y: 1.f)
+                    transition(default_motion: shown ? SpringSpec::bouncy() : SpringSpec::snappy(),
+                               opacity: TweenSpec::ease_out(shown ? .115f : .14f))
+                    for (row in std::array{0,1,2}) key(row) {
+                        node {
+                            layout(width: .fill,height: 36)
+                            linear(axis: .horizontal,gap: 4)
+                            for (col in std::array{0,1,2}) key(col) {
+                                PdfInkCell(index: row*3+col, chosen: selected==row*3+col,
+                                           pick: { if(opened)select_ink(row*3+col); })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

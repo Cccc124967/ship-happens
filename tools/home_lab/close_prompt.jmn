@@ -1,0 +1,75 @@
+import "std"
+import "controls.jmn"
+import "../../ui/modal_sheet.jmn"
+import "../../ui/relay_switch.jmn"
+import "../../ui/station_style.jmn"
+import cpp "desktop_tray.h"
+import cpp "reader.h"
+import cpp "preferences.h"
+
+// A window-level prompt also works on the login and full-screen reader pages.
+@View ClosePrompt {
+    @Context daylight: Bool = false
+    let transfers: Int
+    let softness: Float
+    let tray_failed: Bool
+    let save_failed: Bool = false
+    @Event zoom: (Bool) -> Void
+    @Event finish: (Int,Bool) -> Void
+    @State ready: Bool = false
+    @State remember: Bool = false
+    @State action: Int = -1
+    @State error: String = ""
+    RelaySheet(width: 398, pad: 22, gap: 14, softness: softness, ready: ready, closing: action>=0, blocked: false,
+               surface: home_surface(daylight), outline: home_rule(daylight),
+               present: { ready=true; zoom(true); }, cancel: { action=0; zoom(false); }) {
+        node {
+            layout(width: .fill, height: 32)
+            linear(axis: .horizontal, cross: .center, gap: 9)
+            RelayMark(size: 22.f, ink: home_accent(daylight))
+            Text(content: "关闭「什么寄吧」", size: 19.f, weight: 700, color: home_ink(daylight))
+            node { layout(grow: 1) }
+            LabAction(icon: lab::glyph_close(daylight), hint: "取消   Esc", tilt: 24, lift: 0, small: true,
+                      on_click: { action=0; zoom(false); })
+            timer(enabled: action>=0, delay_ms: sheet_unmount_delay(), on_timeout: {
+                if (action==1 && !station::hide_to_tray(window,lab::load_desktop_preferences().tray_notifications)) {
+                    action=-1; zoom(true); error="托盘暂时不可用，请重试或直接退出。";
+                    return;
+                }
+                if (action>0 && remember && !lab::save_close_mode(action)) {
+                    if (action==1) station::restore_from_tray();
+                    action=-1; zoom(true); error="保存失败，请重试或取消记住选择。";
+                    return;
+                }
+                finish(action,remember);
+            })
+        }
+        Text(content: transfers>0 ? std::string("还有 ")+std::to_string(transfers)+" 个传输任务。最小化后可在后台传输。\n退出会保存队列，下次登录时恢复，暂停状态保留。" :
+                      "最小化后，「什么寄吧」会继续在后台运行。\n点击托盘图标即可返回主窗口。",
+             size: 14.f, color: home_muted(daylight), wrap: .word)
+        if (tray_failed || save_failed || !error.empty()) {
+            Text(content: !error.empty() ? error : save_failed ? "队列保存失败，请检查本地空间和写入权限。" : "托盘暂时不可用，请重试或直接退出。", size: 13.f, color: home_danger(daylight))
+        }
+        node {
+            layout(width: .fill, height: 36)
+            linear(axis: .horizontal, cross: .center, gap: 10)
+            RelaySwitch(checked: remember, speed_scale: lab_seconds(1000), on_change: { (v) => remember=v; })
+            node {
+                cursor(style: .hand)
+                input(on_click: { remember=!remember; })
+                Text(content: "记住选择", size: 14.f, weight: 500, color: home_ink(daylight))
+            }
+            node { layout(grow: 1) }
+            Text(content: "可在「传输与托盘」中更改", size: 12.f, color: home_muted(daylight))
+        }
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        node {
+            layout(width: .fill, height: 40)
+            linear(axis: .horizontal, main: .end, gap: 10, cross: .center)
+            LabAction(icon: lab::glyph_close(daylight), title: "直接退出", selected: true, tilt: 22, lift: 0,
+                      on_click: { if (action<0 && relaypdf::confirm_exit()) { action=2; zoom(false); } })
+            LabAction(icon: lab::glyph_next_down(true), title: "最小化到托盘", bright: true, lift: 3, focus_request: ready ? 1 : 0,
+                      on_click: { if (action<0) { action=1; zoom(false); } })
+        }
+    }
+}

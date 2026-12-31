@@ -1,0 +1,118 @@
+import "std"
+import "station_style.jmn"
+import "service_indicator.jmn"
+
+func home_inset() -> Float { return 36.0f; }
+// The shared elements, content and login panel advance together in both directions.
+func home_transition_ms() -> Int { return 500; }
+// Express shorter fades and their delays as fractions of the same transition.
+func home_seconds(fraction: Float) -> Float { return fraction * home_transition_ms() / 1000.0f; }
+func home_motion() -> TweenSpec {
+    return TweenSpec::bezier(home_seconds(1.0f), 0.10f, 0.0f, 0.24f, 1.0f);
+}
+func home_halfway_ms() -> Int {
+    // With y1=0 and y2=1, progress reaches 50% at Bézier parameter t=0.5.
+    const auto curve = home_motion();
+    const auto x = (1.0f + 3.0f * (curve.bz_x1 + curve.bz_x2)) / 8.0f;
+    return static_cast<int>(home_transition_ms() * x + 0.5f);
+}
+
+@View HomeTitleBar {
+    let expansion: Float = 0.f
+    let ready: Bool
+    node {
+        layout(width: .fill, height: 144, margin_top: -144.f*expansion)
+        hit_test(policy: ready ? .opaque : .none)
+        window_drag()
+    }
+}
+
+@View HomeStatusBar {
+    @Context daylight: Bool = false
+    let expansion: Float = 0.f
+    let online: Bool
+    let checking: Bool
+    let service_detail: String
+    let home: Bool
+    let compact: Bool
+    @State label_offset: Float = 101.0f
+    node {
+        layout(width: .fill, height: 80, pad_x: home_inset(), margin_bottom: -80.f*expansion)
+        hit_test(policy: expansion > 0 ? .none : .passthrough)
+        linear(axis: .horizontal, cross: .center)
+        layer(opacity: compact && !home ? 0.0f : 1.0f)
+        transition(opacity: TweenSpec::ease_in_out(home_seconds(0.46f)))
+        node {
+            layout(height: .fill, pad_right: 16, on_resize: { (w, h) => label_offset = w; })
+            linear(axis: .horizontal, gap: 16, cross: .center)
+            node {
+                layout(height: .fill, max_width: 308, pad_bottom: 32)
+                stack(h: .start, v: .end)
+                ServiceIndicator(checking: checking, online: online, inverse: !(daylight && home), detail: service_detail)
+            }
+            node {
+                layout(width: 1, height: 16)
+                paint(color: Color(0.68,0.73,0.86,0.28))
+                layer(opacity: home ? 1.0f : 0.0f)
+                transition(opacity: home ? TweenSpec::ease_out(home_seconds(0.30f),home_seconds(0.70f)) : TweenSpec::ease_out(home_seconds(0.20f)))
+            }
+        }
+        node {
+            // Fixed left edge at login, baseline beside the unchanged service light at home.
+            transform(translate_x: home ? 0.0f : -label_offset, translate_y: home ? 0.0f : -39.0f,
+                      scale_x: home ? 0.5f : 1.0f, scale_y: home ? 0.5f : 1.0f, pivot_x: 0, pivot_y: 0.5f)
+            transition(default_motion: home_motion())
+            Text(content: "文件中转站", size: 34.0f, weight: 700, color: home_ink(daylight && home), wrap: .none)
+        }
+    }
+}
+
+@View HomeFrame {
+    @Context daylight: Bool = false
+    let expansion: Float = 0.f
+    let online: Bool
+    let checking: Bool
+    let service_detail: String
+    let home: Bool
+    let flying: Bool
+    let compact: Bool
+    @State blur_amount: Float = 0.0f
+    @Content default content
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch)
+        paint(color: home_bg(home && daylight))
+        transition(background_color: flying ? home_motion() : TweenSpec::linear(0))
+        HomeTitleBar(ready: home && !flying && expansion == 0, expansion: expansion)
+        // Keep the short entrance reveal. On return, fade from the first
+        // frame of the flight so the 75% resting pose never hangs on screen.
+        node {
+            layout(width: .fill, grow: 1, min_height: 0)
+            stack(h: .center, v: .center)
+            hit_test(policy: home && !flying ? .passthrough : .none)
+            input(enabled: home && !flying)
+            layer(opacity: home ? 1.0f : 0.0f)
+            transition(opacity: home ? TweenSpec::ease_in_out(home_seconds(0.20f)) : home_motion())
+            // JMN 0.6 has no blur transition channel. This zero-height track
+            // samples the same tween in DIP without sizing the content.
+            node {
+                layout(width: home ? 0.0f : 10.0f, height: 0, on_resize: { (w, h) => blur_amount = w; })
+                hit_test(policy: .none)
+                transition(width: home_motion())
+            }
+            node {
+                layout(width: .fill, height: .fill, visibility: home || flying ? .visible : .hidden)
+                stack(h: .start, v: .start)
+                paint(color: Color(0,0,0,0), radius: 0)
+                clip(enabled: true, radius: 0)
+                hit_test(policy: .passthrough)
+                layer(opacity: home ? 1.0f : 0.75f)
+                content_filter(effects: [Blur(flying ? blur_amount : 0.0f)])
+                transform(scale_x: home ? 1.0f : 0.90f, scale_y: home ? 1.0f : 0.90f, pivot_x: 0.5f, pivot_y: 0.5f)
+                transition(default_motion: home_motion())
+                content()
+            }
+        }
+        HomeStatusBar(online: online, checking: checking, service_detail: service_detail, home: home, compact: compact, expansion: expansion)
+    }
+}

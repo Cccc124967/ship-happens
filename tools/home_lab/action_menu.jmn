@@ -1,0 +1,169 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "controls.jmn"
+import "../../ui/station_style.jmn"
+import cpp "menu_items.h"
+
+func menu_spring(closing: Bool) -> SpringSpec {
+    const float speed = lab::motion_mode == 1 ? 1.5f : 1.0f;
+    return SpringSpec{(closing ? 1050.0f : 620.0f)*speed*speed,
+                      (closing ? 30.0f : 28.0f)*speed, 1.0f};
+}
+
+@View ActionMenu {
+    let anchor_x: Float
+    let anchor_y: Float
+    let items: lab::MenuItems
+    let closing: Bool
+    let width: Float = 204.0f
+    @Event dismiss: () -> Void
+    @Event finished: () -> Void
+    @Event select_item: (Int) -> Void
+    @State ready: Bool = !lab::animated()
+    @State zoom: Float = lab::animated() ? 0.0f : 1.0f
+    @State alpha: Float = lab::animated() ? 0.0f : 1.0f
+    @State revealed: Int = 0
+    node {
+        layout(width: 0, height: 0, overlay: true)
+        timer(enabled: closing || !ready, restart: closing ? 2 : 1, delay_ms: closing ? lab::duration(195) : 0,
+              on_timeout: { if (closing) finished(); else ready = true; })
+        // Keep a single spring alive across both popovers. An interrupted
+        // entrance reverses at the present scale, with no jump to full size.
+        node {
+            layout(width: ready && !closing ? 100.0f : 50.0f, height: ready && !closing ? 100.0f : 0.0f,
+                   on_resize: { (w,h) => zoom = (w-50.0f)*0.02f; alpha = h*0.01f; })
+            hit_test(policy: .none)
+            transition(width: menu_spring(closing), height: closing ? lab_ease(135,55) : lab_ease(115,0))
+        }
+        // JMN requires a literal popover kind. Return focus at dismissal,
+        // then let a non-interactive copy finish shrinking at the same anchor.
+        if (!closing) {
+            node {
+                layout(width: width)
+                popover(kind: .transient, anchor_x: anchor_x, anchor_y: anchor_y,
+                        placement: .bottom_right, flip: true, on_dismiss: { dismiss(); })
+                focus_group(axis: .vertical, wrap: true, follow_pointer: true)
+                layer(opacity: alpha)
+                transform(scale_x: 0.86f+0.14f*zoom, scale_y: 0.76f+0.24f*zoom,
+                          pivot_x: anchor_x + width + 4 > window.width() ? 1.0f : 0.0f,
+                          pivot_y: anchor_y + int(items.size())*36 + (items.size() > 1 ? 25 : 16) > window.height() ? 1.0f : 0.0f)
+                shadow(color: Color(0,0.01,0.055,0.46), radius: 15, blur: 18, offset_y: 7)
+                MenuSurface(width: width, items: items, closing: false, revealed: revealed,
+                            on_reveal: { (i) => revealed = std::max(revealed,i+1); },
+                            select_item: { (a) => select_item(a); })
+            }
+        } else if (lab::animated()) {
+            node {
+                layout(width: width)
+                popover(kind: .display, anchor_x: anchor_x, anchor_y: anchor_y, placement: .bottom_right, flip: true)
+                hit_test(policy: .none)
+                layer(opacity: alpha)
+                transform(scale_x: 0.86f+0.14f*zoom, scale_y: 0.76f+0.24f*zoom,
+                          pivot_x: anchor_x + width + 4 > window.width() ? 1.0f : 0.0f,
+                          pivot_y: anchor_y + int(items.size())*36 + (items.size() > 1 ? 25 : 16) > window.height() ? 1.0f : 0.0f)
+                shadow(color: Color(0,0.01,0.055,0.46), radius: 15, blur: 18, offset_y: 7)
+                MenuSurface(width: width, items: items, closing: true, revealed: revealed, on_reveal: { (i) => },
+                            select_item: { (a) => })
+            }
+        }
+    }
+}
+
+@View MenuSurface {
+    @Context daylight: Bool = false
+    let width: Float
+    let items: lab::MenuItems
+    let closing: Bool
+    let revealed: Int
+    @Event select_item: (Int) -> Void
+    @Event on_reveal: (Int) -> Void
+    node {
+        layout(width: width, pad: 6)
+        linear(axis: .vertical, cross: .stretch)
+        paint(color: daylight ? white_ink() : Color(0.117,0.145,0.238,0.99), radius: 15)
+        border(color: Color(0.54,0.61,0.81,0.32), width: 1, radius: 15)
+        for (i in lab::rows(int(items.size()),1)) key(i) {
+            if (i > 0 && i+1 == int(items.size())) { MenuDivider() }
+            ActionMenuRow(index: i, menu_closing: closing, keep: i < revealed, reveal: { on_reveal(i); }, item: items.at(i),
+                          execute: { select_item(items.at(i).action); })
+        }
+    }
+}
+
+@View MenuDivider {
+    @Context daylight: Bool = false
+    node {
+        layout(width: .fill, height: 9, pad_x: 10)
+        stack(h: .center, v: .center)
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+    }
+}
+
+@View ActionMenuRow {
+    @Context daylight: Bool = false
+    let index: Int
+    let item: lab::MenuItem
+    let menu_closing: Bool
+    let keep: Bool
+    @Event reveal: () -> Void
+    @Event execute: () -> Void
+    @State shown: Bool = !lab::animated()
+    @State focus_here: Bool = false
+    @State show_focus: Bool = false
+    @State over: Bool = false
+    @State held: Bool = false
+    @State phase: Int = 0
+    node {
+        layout(width: .fill, height: 36)
+        stack(h: .start, v: .center)
+        timer(enabled: !shown && !menu_closing, delay_ms: lab::duration(index*item_stagger_ms()), on_timeout: {
+            if (!menu_closing) { shown = true; reveal(); phase = lab::animated() ? 1 : 0; }
+        })
+        layer(opacity: shown || (menu_closing && keep) ? 1.0f : 0.0f)
+        transform(translate_y: shown || (menu_closing && keep) ? 0.0f : -7.0f)
+        transition(translate_y: lab_ease(195,0), opacity: lab_ease(110,0))
+        focus(enabled: item.enabled && !menu_closing, on_state: { (f,v) => focus_here = f; show_focus = v; })
+        hit_test(policy: shown && !menu_closing ? .opaque : .none)
+        cursor(style: item.enabled ? .hand : .arrow)
+        input(enabled: item.enabled && !menu_closing, on_state: { (h,p) => over = h; held = p; },
+              on_click: { if (item.enabled && !menu_closing) execute(); })
+        dismiss_popover()
+        keyboard(on_key: { (ev) =>
+            const bool accept = ev.key == Key::Enter || ev.key == Key::NumpadEnter || ev.key == Key::Space;
+            return accept && !(item.enabled && focus_here && (show_focus || over));
+        })
+        node {
+            layout(width: .fill, height: .fill, pad_x: 11)
+            linear(axis: .horizontal, gap: 11, cross: .center)
+            hit_test(policy: .none)
+            layer(opacity: item.enabled ? 1.0f : 0.46f)
+            paint(color: item.enabled && focus_here && (over || show_focus) ?
+                  (item.danger ? Color(1,0.44,0.49,0.16) : (daylight ? home_selection(true) : Color(0.72,0.98,0.53,0.115))) : plain(), radius: 9)
+            transform(scale_x: held ? 0.976f : 1.0f, scale_y: held ? 0.976f : 1.0f)
+            transition(background_color: lab_ease(105,0), default_motion: SpringSpec::snappy())
+            // Absolute cue times avoid adding a frame of latency at each boundary.
+            for (cue in std::array{80,240,action_icon_ms()}) key(cue) {
+                node {
+                    layout(overlay: true, width: 0, height: 0)
+                    timer(enabled: phase > 0 && !menu_closing, delay_ms: cue,
+                          on_timeout: { if (!menu_closing) phase = cue == 80 ? 2 : cue == 240 ? 3 : 0; })
+                }
+            }
+            node {
+                layout(width: 18, height: 18)
+                image(source: item.icon.moving, fit: .contain)
+                transform(translate_y: phase == 1 ? -0.4f*item.lift : phase == 2 ? item.lift : 0.0f,
+                          rotation_deg: phase == 1 ? -0.35f*item.tilt : phase == 2 ? item.tilt : 0.0f,
+                          scale_x: phase == 1 ? 0.86f : phase == 2 ? item.grow : 1.0f,
+                          scale_y: phase == 1 ? 0.86f : phase == 2 ? item.grow : 1.0f)
+                transition(default_motion: TweenSpec::bezier(phase == 1 ? 0.08 : phase == 2 ? 0.16 : 0.24,0.2f,0,0.18f,1))
+            }
+            Text(content: item.label, size: 14.0f, weight: 500,
+                 color: item.danger ? home_danger(daylight) : item.enabled && focus_here && (over || show_focus) ? home_accent(daylight) : home_ink(daylight))
+            if (!item.shortcut.empty()) {
+                node { layout(grow: 1) }
+                Text(content: item.shortcut, size: 12.0f, weight: 500, color: home_muted(daylight), wrap: .none)
+            }
+        }
+    }
+}

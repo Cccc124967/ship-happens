@@ -1,0 +1,51 @@
+import "std"
+import "station_style.jmn"
+import "service_indicator.jmn"
+
+// The host owns credentials and decides what a successful submission does.
+@View LoginFields {
+    let account: String
+    let password: String
+    let password_hint: String = "输入密码"
+    let password_focus: Int = 0
+    let compact: Bool
+    let enabled: Bool
+    let checking: Bool = false
+    let check_enabled: Bool = true
+    let online: Bool
+    let service_detail: String = ""
+    @Event on_account: (String) -> Void
+    @Event on_password: (String) -> Void
+    @Event on_login: () -> Void
+    @Event on_check_service: () -> Void
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch)
+        node { layout(width: 33, height: 4, align_self: .start) paint(color: indigo(), radius: 2) }
+        Spacer(height: 13)
+        Text(content: "登录工作台", size: 36.0f, weight: 700, color: midnight())
+        if (compact) {
+            node {
+                layout(align_self: .start)
+                cursor(style: check_enabled ? .hand : .arrow)
+                input(enabled: check_enabled, on_click: { on_check_service(); })
+                ServiceIndicator(checking: checking, online: online, detail: service_detail)
+            }
+        }
+        Spacer(height: compact ? 18 : 30)
+        Text(content: "账号", size: 14.0f, weight: 600)
+        Spacer(height: 7)
+        TextField(value: account, placeholder: "输入账号", size: 18.0f, select_on_focus: true, enabled: enabled,
+                  background_color: white_ink(), on_change: { (v) => on_account(v); },
+                  on_submit: { (v) => if (enabled) on_login(); })
+        Spacer(height: 16)
+        Text(content: "密码", size: 14.0f, weight: 600)
+        Spacer(height: 7)
+        TextField(value: password, placeholder: password_hint, secure: true, autofocus: true, focus_request: password_focus,
+                  size: 18.0f, enabled: enabled,
+                  background_color: white_ink(), on_change: { (v) => on_password(v); },
+                  on_submit: { (v) => if (enabled) on_login(); })
+        Spacer(height: 23)
+        StationButton(label: "登录", kind: .primary, wide: true, enabled: enabled, on_click: { on_login(); })
+    }
+}

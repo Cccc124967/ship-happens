@@ -1,0 +1,176 @@
+import "std"
+import "../motion_style.jmn"
+import "../station_style.jmn"
+import "../relay_switch.jmn"
+import "../elastic_rail.jmn"
+import "../../tools/cover_lab/controls.jmn"
+import "../../tools/video_lab/controls.jmn"
+import cpp "playback_session.h"
+import cpp "../../tools/cover_lab/catalog.h"
+
+@View LyricDock {
+    let width: Float
+    let player: rehearsal::Playback
+    let opened: Bool
+    @Event options: () -> Void
+    @Event mute: () -> Void
+    @Event gain: (Float) -> Void
+    @Event adjusting: (Bool) -> Void
+    @Event toggle: () -> Void
+    @Event step: (Int) -> Void
+    @Event grab: (Bool) -> Void
+    @Event seek: (Float) -> Void
+    @State tension: Float = 0.f
+    @State span: Float = 1.f
+    PlayerSurface(width: width, height: music::Dock::height, radius: 22) {
+        node {
+            layout(width: .fill, height: .fill, pad_x: width < 570 ? 12 : 17)
+            linear(axis: .horizontal, cross: .center, gap: width < 570 ? 5 : 9)
+            Tool(id: cine::previous_frame, size: 22, span: 34, hint: "上一句   ←", click: { step(-1); })
+            Play(playing: player.playing, size: width < 570 ? 44.f : 48.f, click: { toggle(); })
+            Tool(id: cine::next_frame, size: 22, span: 34, hint: "下一句   →", click: { step(1); })
+            if (width >= 415) { Timecode(time: player.seconds) }
+            node {
+                layout(grow: 1, min_width: 1, margin_left: 10, margin_right: 10, height: 38,
+                       on_resize: { (w,h) => span = std::max(1.f,w); })
+                stack(h: .center, v: .center)
+                ElasticRail(span: span, value: player.seconds/player.duration, timeline: true, tint: signal(), grip: signal(),
+                            grab: { (v) => grab(v); }, change: { (v) => seek(v*player.duration); })
+            }
+            if (width >= 415) {
+                Timecode(time: player.duration, quiet: true)
+                DividerLine()
+            }
+            if (player.local()) {
+                Row(gap: 5) {
+                    Tool(sound_level: player.level(), tension: tension, size: 21, span: 34,
+                         hint: player.muted ? "取消静音   M" : "静音   M", click: { mute(); })
+                    if (width >= 610) {
+                        ValueBar(value: player.volume, span: 80, hint: std::string("音量  ")+std::to_string(int(player.volume*100+.5f))+"%",
+                                 change: { (v) => gain(v); }, strain: { (v) => tension = v; }, grab: { (v) => adjusting(v); })
+                    }
+                }
+            }
+            Tool(id: cine::adjustments, size: 21, span: 36, active: opened,
+                 hint: opened ? "" : "播放选项   P", click: { options(); })
+        }
+    }
+}
+
+@View MusicSelectors {
+    let width: Float
+    let mode: Int
+    let presentation: Int
+    @Event style: (Int) -> Void
+    @Event present: (Int) -> Void
+    PlayerSurface(width: music::Dock::styles(width), height: music::Dock::height, radius: 22) {
+        node {
+            linear(axis: .vertical, gap: 4, cross: .center)
+            CoverTabs(mode: mode, cell: music::Dock::cell(width), compact: true,
+                      choose: { (i) => style(i); })
+            CoverTabs(mode: presentation, cell: music::Dock::cell(width), compact: true, panels: true,
+                      choose: { (i) => present(i); })
+        }
+    }
+}
+
+@View MusicOption {
+    let order: Int
+    let icon: Int
+    let label: String
+    let shortcut: String
+    let checked: Bool = false
+    let available: Bool = true
+    let closing: Bool
+    @Event activate: () -> Void
+    @State shown: Bool = false
+    @State over: Bool = false
+    @State pressed: Bool = false
+    @State action: Int = 0
+    node {
+        layout(width: .fill, height: 42, pad_x: 12)
+        stack(h: .center, v: .center)
+        paint(color: over && available ? panel_hover() : pearl(0.f), radius: 11)
+        transition(background_color: TweenSpec::ease_out(.12f))
+        cursor(style: available ? .hand : .arrow)
+        input(enabled: available, on_click: { activate(); }, on_state: { (h,p) =>
+            if (h && !over && shown && !closing) ++action;
+            over = h; pressed = p;
+        })
+        timer(enabled: !shown && !closing, delay_ms: covers::reduced() ? 0 : order*item_stagger_ms(),
+              on_timeout: { shown = true; if (available && !covers::reduced()) ++action; })
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .horizontal, gap: 10, cross: .center)
+            hit_test(policy: .none)
+            layer(opacity: shown || over ? available ? 1.f : .56f : 0.f)
+            transform(translate_y: shown || over ? 0.f : 6.f, scale_x: pressed ? .96f : 1.f, scale_y: pressed ? .96f : 1.f)
+            transition(default_motion: SpringSpec::snappy(), opacity: TweenSpec::ease_out(.12f))
+            PlayerGlyph(id: icon, inverse: false, size: 19, action: action)
+            Text(content: label, size: 14.f, weight: 600, color: white_ink())
+            node { layout(grow: 1) }
+            Text(content: shortcut, size: 12.5f, color: panel_muted())
+            if (icon != cine::add_file) {
+                RelaySwitch(checked: available && checked, compact: true, focusable: false,
+                            speed_scale: covers::reduced() ? 0.f : 1.f)
+            }
+        }
+    }
+}
+
+@View MusicOptions {
+    let width: Float
+    let opened: Bool
+    let translated: Bool
+    let dual: Bool
+    let timed: Bool
+    let karaoke: Bool
+    let soft: Bool
+    @Event close: () -> Void
+    @Event translate: () -> Void
+    @Event words: () -> Void
+    @Event blur: () -> Void
+    @Event pick: () -> Void
+    @State mounted: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .end)
+        hit_test(policy: opened ? .passthrough : .none)
+        timer(enabled: mounted != opened, restart: int(opened), delay_ms: opened ? 0 : player_popup_exit_ms(),
+              on_timeout: { mounted = opened; })
+        if (opened || mounted) {
+            // Consume the dismissal so it cannot also seek or toggle playback.
+            node {
+                layout(width: .fill, height: .fill)
+                hit_test(policy: .opaque)
+                input(on_click: { close(); })
+            }
+            node {
+                layout(width: music::Dock::span(width), pad_right: music::Dock::styles(width)+music::Dock::gap,
+                       pad_bottom: music::Dock::popup_bottom)
+                stack(h: .end, v: .end)
+                hit_test(policy: .passthrough)
+                PlayerPopup(closing: !opened, pivot: .85f) {
+                    PlayerSurface(width: 234, height: 199, radius: 18) {
+                        node {
+                            layout(width: .fill, pad_x: 8)
+                            linear(axis: .vertical, cross: .stretch, gap: 3)
+                            MusicOption(order: 3, icon: cine::caption_icon, label: "翻译", shortcut: translated ? "T" : "无译文",
+                                        closing: !opened, available: translated, checked: dual, activate: { translate(); })
+                            MusicOption(order: 2, icon: cine::audio_icon, label: "逐字点亮", shortcut: timed ? "W" : "仅逐行",
+                                        closing: !opened, available: timed, checked: karaoke, activate: { words(); })
+                            MusicOption(order: 1, icon: cine::picture_icon, label: "柔焦", shortcut: "B",
+                                        closing: !opened, checked: soft, activate: { blur(); })
+                            node {
+                                layout(width: .fill, height: 1, margin_x: 12, margin_y: 3)
+                                paint(color: pearl(.13f))
+                            }
+                            MusicOption(order: 0, icon: cine::add_file, label: "打开本地音乐", shortcut: "O",
+                                        closing: !opened, activate: { pick(); })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

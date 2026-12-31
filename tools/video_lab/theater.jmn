@@ -1,0 +1,420 @@
+import "std"
+import "../../ui/station_style.jmn"
+import "controls.jmn"
+import "decks.jmn"
+import "mini_deck.jmn"
+import "picture.jmn"
+import cpp "console_settings.h"
+import "captions.jmn"
+import cpp "captions.h"
+import cpp "subtitle_input.h"
+import cpp "timeline_layout.h"
+
+@View KeyRow {
+    let name: String
+    let keys: String
+    node {
+        layout(width: .fill, height: 24)
+        linear(axis: .horizontal, cross: .center)
+        Text(content: name, color: pearl(0.88f), size: 14.0f)
+        node { layout(grow: 1) }
+        node {
+            layout(pad_x: 9, pad_y: 3)
+            paint(color: pearl(0.13f), radius: 6)
+            Text(content: keys, color: white_ink(), size: 14.0f, weight: 600)
+        }
+    }
+}
+
+@View KeyGuide {
+    let movable: Bool
+    @Event dismiss: () -> Void
+    @State shown: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: !shown, on_timeout: { shown = true; })
+        node {
+            layout(width: .fill, height: .fill)
+            paint(color: Color(0.015,0.02,0.06,0.28))
+            input(on_click: { dismiss(); })
+        }
+        node {
+            stack(h: .center, v: .center)
+            layer(opacity: shown ? 1.0f : 0.0f)
+            transform(scale_x: shown ? 1.0f : 0.91f, scale_y: shown ? 1.0f : 0.91f)
+            transition(default_motion: SpringSpec::snappy(), opacity: TweenSpec::ease_out(0.16f))
+            PlayerSurface(width: 350, height: movable ? 428 : 402, radius: 26) {
+                node {
+                    layout(width: .fill, height: .fill, pad_x: 24)
+                    linear(axis: .vertical, main: .center, cross: .stretch, gap: 3)
+                    node {
+                        layout(height: 36)
+                        linear(axis: .horizontal, cross: .center)
+                        Text(content: "键盘控制", color: white_ink(), size: 19.0f, weight: 600)
+                        node { layout(grow: 1) }
+                        Tool(id: cine::close_window, hint: "关闭   Esc", span: 30, size: 17, click: { dismiss(); })
+                    }
+                    KeyRow(name: "切换布局", keys: "1   2   3")
+                    KeyRow(name: "播放控制台", keys: "C")
+                    KeyRow(name: "开关字幕", keys: "T")
+                    KeyRow(name: "加载本地字幕", keys: "Ctrl + T")
+                    KeyRow(name: "播放或暂停", keys: "Space")
+                    KeyRow(name: "后退或前进 5 秒", keys: "←    →")
+                    KeyRow(name: "上一帧或下一帧", keys: ",     .")
+                    KeyRow(name: "降低或提高倍速", keys: "[     ]")
+                    KeyRow(name: "设置起点、终点、清除", keys: "B")
+                    KeyRow(name: "整片循环", keys: "R")
+                    KeyRow(name: "静音或调节音量", keys: "M    ↓    ↑")
+                    if (movable) { KeyRow(name: "独立窗口或收回主页", keys: "D") }
+                    KeyRow(name: "全屏或退出全屏", keys: "F    Esc")
+                    KeyRow(name: "键盘控制", keys: "/")
+                }
+            }
+        }
+    }
+}
+
+@View Header {
+    let embedded: Bool
+    let floating: Bool
+    @Event detach: () -> Void
+    @Event leave: () -> Void
+    let s: cine::State
+    let mode: Int
+    let width: Float
+    @Event choose: (Int) -> Void
+    @Event guide: () -> Void
+    node {
+        layout(width: .fill, height: 94, pad_x: width < 900 ? 20 : 32)
+        stack(h: .center, v: .center)
+        node {
+            layout(width: .fill, height: 64)
+            linear(axis: .horizontal, cross: .center)
+            node {
+                layout(grow: 1, height: .fill)
+                linear(axis: .horizontal, cross: .center, gap: 14)
+                window_drag()
+                if (width >= 895) {
+                    node {
+                        layout(width: 42, height: 42)
+                        stack(h: .center, v: .center)
+                        paint(color: panel_ink(), radius: 14)
+                        border(color: pearl(0.10f), width: 1, radius: 14)
+                        RelayMark(size: 25, ink: signal())
+                    }
+                }
+                node {
+                    layout(width: std::max(170.0f, width/2-270.0f))
+                    linear(axis: .vertical, gap: 2, cross: .stretch)
+                    Text(content: s.title, color: white_ink(), weight: 600,
+                         size: 19.0f, max_lines: 1, wrap: .none, overflow: .ellipsis)
+                    Text(content: cine::metadata(s), color: pearl(0.81f), weight: 500,
+                         size: 12.5f, max_lines: 1, wrap: .none, overflow: .ellipsis)
+                }
+            }
+            PlayerSurface(width: embedded ? 173 : 134, height: 44, radius: 15) {
+                Row(gap: 5) {
+                    Tool(id: cine::keyboard, hint: "键盘控制   /", size: 21, span: 34, top: true, click: { guide(); })
+                    if (embedded) { WindowFlightTool(returning: floating, click: { detach(); }) }
+                    DividerLine()
+                    Tool(id: cine::minimize, hint: "最小化", size: 19, span: 32, top: true, click: { window.minimize(); })
+                    if (embedded && !floating) {
+                        Tool(id: cine::shrink, hint: "返回聚焦   Esc", size: 19, span: 32, top: true, click: { leave(); })
+                    } else {
+                        Tool(id: cine::close_window, hint: floating ? "收回主页" : "关闭", size: 18, span: 32, top: true, click: { window.request_close(); })
+                    }
+                }
+            }
+        }
+        ModePicker(mode: mode, cell: width < 900 ? 78 : 90, choose: { (m) => choose(m); })
+    }
+}
+
+// Slide the entire title, layout picker and window actions as one row.
+// The shade stays anchored to the picture. The mini close button uses the
+// same edge and hover behavior in its smaller row.
+@View PlayerTopBar {
+    let awake: Bool
+    let compact: Bool = false
+    let concealed: Bool = false
+    @Event hold: (Bool) -> Void
+    @Content controls
+    @State mounted: Bool = false
+    node {
+        layout(width: .fill, height: compact ? 47 : 94, pad_x: compact ? 9 : 0)
+        stack(h: .end, v: .center)
+        hit_test(policy: !awake || concealed ? .none : .passthrough)
+        hover_within(on_change: { (h) => hold(h); })
+        timer(enabled: !mounted, on_timeout: { mounted = true; })
+        transform(translate_y: mounted && awake ? 0.f : compact ? -47.f : -94.f)
+        layer(opacity: concealed ? 0.f : 1.f)
+        transition(translate_y: player_edge_motion(), opacity: console_fade())
+        controls()
+    }
+}
+
+@View MiniControls {
+    let awake: Bool
+    let focused: Bool
+    let width: Float
+    let height: Float
+    let s: cine::State
+    @Event expand: () -> Void
+    @Event leave: () -> Void
+    @Event detach: () -> Void
+    @Event hold: (Bool) -> Void
+    @Event hold_top: (Bool) -> Void
+    @Event send: (Int,Float) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .start)
+        if (s.ready) {
+            MiniDeck(awake: awake, s: s, width: width, height: height, focused: focused,
+                     expand: { expand(); }, detach: { detach(); }, hold: { (h) => hold(h); },
+                     send: { (a,v) => send(a,v); })
+        }
+        PlayerTopBar(awake: awake, compact: true, hold: { (h) => hold_top(h); }) {
+            PlayerSurface(width: 32, height: 32, radius: 11) {
+                Tool(id: focused ? cine::close_window : cine::shrink,
+                     hint: focused ? "结束播放   Esc" : window.is_fullscreen() ? "退出全屏   Esc" : "返回聚焦   Esc",
+                     size: 16, span: 30, top: true, click: { leave(); })
+            }
+        }
+    }
+}
+
+// Let the bars travel past the edge before fading the last of the shadow.
+@View PlayerControlsLayer {
+    let hidden: Bool
+    @Content controls
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .start)
+        hit_test(policy: hidden ? .none : .passthrough)
+        layer(opacity: hidden ? 0.f : 1.f)
+        transition(opacity: hidden ? TweenSpec::ease_out(0.24f,0.12f) : TweenSpec::ease_out(0.16f))
+        controls()
+    }
+}
+
+@View Theater {
+    let embedded: Bool = false
+    let floating: Bool = false
+    let focused: Bool = false
+    let shortcuts: Int = 1
+    let mini: Bool = false
+    @Event screen: () -> Void
+    @Event conceal: (Bool) -> Void
+    @State concealed: Bool = false
+    let traveling: Bool = false
+    @Event leave: () -> Void
+    @Event expand: () -> Void
+    @Event detach: () -> Void
+    let film: ImageSource = cine::image()
+    @State s: cine::State = cine::read()
+    @State prefs: cine::ConsolePrefs = cine::presentation.prefs
+    @State peeking: Bool = false
+    @State cue_height: Float = 0.0f
+    @State dropping: Bool = false
+    @State notice: String = ""
+    @State last_error: String = ""
+    @State last_audio_error: String = ""
+    @State message_id: Int = 0
+    @State width: Float = 1152.0f
+    @State height: Float = 648.0f
+    @State panel: Int = cine::no_panel
+    @State mode: Int = cine::presentation.mode
+    @State tick: Int = 0
+    @State activity: Int = 0
+    @State idle: Bool = false
+    @State on_top: Bool = false
+    @State on_deck: Bool = false
+    @State help: Bool = false
+    node {
+        layout(width: .fill, height: .fill, on_resize: { (w,h) =>
+            width = w; height = h;
+            if (mode == 2 && panel == cine::speed_menu && deck_span(mode,w) >= 800) panel = cine::no_panel;
+        })
+        stack(h: .center, v: .start)
+        paint(color: Color(0.016,0.02,0.035,1))
+        timer(enabled: s.error.empty(), delay_ms: s.playing || s.seeking || s.audio_busy || s.subtitle_busy || !s.ready || dropping || on_deck ? 32 : 100,
+              restart: tick, on_timeout: {
+                  const auto path = cine::poll_subtitle_input();
+                  dropping = cine::drop_hovered();
+                  s = path.empty() ? cine::read() : cine::load_subtitle(path);
+                  if (!path.empty()) { idle = false; ++activity; last_error.clear(); }
+                  if (!s.subtitle_error.empty() && s.subtitle_error != last_error) {
+                      notice = s.subtitle_error; ++message_id;
+                  }
+                  last_error = s.subtitle_error;
+                  if (!s.audio_error.empty() && s.audio_error != last_audio_error) {
+                      notice = s.audio_error; ++message_id;
+                  }
+                  last_audio_error = s.audio_error;
+                  ++tick;
+              })
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: embedded && concealed != (window.is_fullscreen() && s.playing && idle && !traveling),
+                  on_timeout: {
+                      concealed = window.is_fullscreen() && s.playing && idle && !traveling;
+                      conceal(concealed);
+                  })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: traveling || (mini && (panel != cine::no_panel || help)), on_timeout: {
+                panel = cine::no_panel; help = false; prefs = cine::release_controls(prefs);
+                peeking = false; on_top = false; on_deck = false; idle = false; ++activity;
+            })
+        }
+        focus(enabled: shortcuts > 0, tab_index: -1, request: tick > 0 || !s.error.empty() ? shortcuts : 0)
+        keyboard(text_input: false, on_key: { (ev) =>
+            if (!ev.pressed || !shortcuts) return false;
+            if (traveling) return true;
+            if (ev.key == ::saya::Key::T && ev.modifiers == PointerModifiers::Control && !help && s.ready) {
+                if (!ev.repeated && !s.subtitle_busy) cine::pick_subtitle();
+                return true;
+            }
+            if (ev.modifiers != PointerModifiers::None) return false;
+            using K = ::saya::Key;
+            const auto key = ev.key;
+            if (ev.repeated && key != K::Left && key != K::Right && key != K::Up && key != K::Down &&
+                key != K::LeftBracket && key != K::RightBracket && key != K::Comma && key != K::Period &&
+                key != K::J && key != K::L) return true;
+            idle = false; ++activity;
+            if (prefs.focused && (key == K::Escape || key == K::C || key == K::Slash ||
+                key == K::Num1 || key == K::Num2 || key == K::Num3)) prefs = cine::release_controls(prefs);
+            if (key == K::Escape) {
+                if (help) help = false;
+                else if (panel != cine::no_panel) { panel = cine::no_panel; prefs = cine::release_controls(prefs); }
+                else if (window.is_fullscreen()) screen();
+                else if (embedded) leave();
+                return true;
+            }
+            if (embedded && !window.is_fullscreen() && key == K::D && !help) { detach(); return true; }
+            if (mini && (key == K::C || key == K::Slash)) return false;
+            if (key == K::Slash) { panel = cine::no_panel; help = !help; return true; }
+            if (help) return false;
+            if (key == K::T && s.ready) {
+                if (!s.subtitle_busy) {
+                    if (s.tracks.empty()) cine::pick_subtitle();
+                    else s = cine::command(cine::toggle_subtitle);
+                }
+                return true;
+            }
+            if (key == K::C && s.ready) {
+                panel = panel == cine::console_panel ? cine::no_panel : cine::console_panel;
+                return true;
+            }
+            if (key == K::Num1 || key == K::Num2 || key == K::Num3) {
+                panel = cine::no_panel; mode = int(key)-int(K::Num1); if (embedded) cine::remember(prefs,mode); on_deck = false; peeking = false; return true;
+            }
+            if (key == K::F) {
+                if (focused) expand(); else screen();
+                return true;
+            }
+            if (key == K::Space || key == K::K) s = cine::command(cine::toggle);
+            else if (key == K::Left || key == K::J) s = cine::command(cine::jump,-5);
+            else if (key == K::Right || key == K::L) s = cine::command(cine::jump,5);
+            else if (key == K::Comma || key == K::Period) s = cine::command(cine::step,key == K::Comma ? -1 : 1);
+            else if (key == K::LeftBracket || key == K::RightBracket)
+                s = cine::command(cine::speed,s.rate + (key == K::LeftBracket ? -0.25 : 0.25));
+            else if (key == K::B) s = cine::command(cine::mark);
+            else if (key == K::R) s = cine::command(cine::repeat);
+            else if (key == K::M) s = cine::command(cine::mute);
+            else if (key == K::Up || key == K::Down) s = cine::command(cine::gain,s.volume+(key == K::Up ? 0.05 : -0.05));
+            else if (key == K::Home) s = cine::command(cine::seek,0);
+            else return false;
+            return true;
+        })
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .center, v: .center)
+            MoviePicture(film: film, s: s, width: width, height: height, picture: prefs.picture)
+            input(enabled: !traveling, on_click: {
+                if (traveling) return;
+                if (panel != cine::no_panel) panel = cine::no_panel;
+                else s = cine::command(cine::toggle);
+                idle = false; ++activity;
+            })
+            pointer(on_event: { (ev) =>
+                if (ev.phase == PointerPhase::Move || (ev.phase == PointerPhase::Enter && !idle)) {
+                    idle = false; ++activity;
+                }
+            })
+            timer(enabled: !traveling && s.playing && panel == cine::no_panel && !peeking && !on_deck && !on_top && !help && !idle, delay_ms: 2300,
+                  restart: activity, on_timeout: { idle = true; })
+        }
+        CaptionOverlay(s: s, prefs: mini ? cine::fit_captions(prefs.captions,width,height) : prefs.captions,
+                       width: width, height: height, measure: { (h) => cue_height = h; },
+                       clear_width: mini ? width : peek_limit(panel,mode,width,deck_span(mode,width)),
+                       clear_bottom: mini ? (idle && s.playing ? 0 : height < 230 || width < 380 ? 58 : 74) :
+                                     cine::subtitle_floor(mode,height,prefs.captions.margin,idle && s.playing))
+        if (!s.error.empty() || !s.ready) {
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .center, v: .center)
+                hit_test(policy: .none)
+                Text(content: s.error.empty() ? "正在载入视频…" : s.error, color: white_ink(), size: 16.0f)
+            }
+        }
+        PlayerControlsLayer(hidden: traveling || (idle && s.playing)) {
+            if (mini) {
+                MiniControls(awake: !traveling && (!idle || !s.playing), s: s, width: width, height: height, focused: focused,
+                             expand: { on_deck = false; idle = false; ++activity; if (focused) expand(); else screen(); },
+                             leave: { if (window.is_fullscreen()) screen(); else leave(); },
+                             detach: { detach(); }, hold: { (h) => on_deck = h; }, hold_top: { (h) => on_top = h; },
+                             send: { (a,v) => s = cine::command(a,v); idle = false; ++activity; })
+            } else if (!traveling || (width >= 760 && height >= 436)) {
+                if (s.ready) {
+                    for (selected in std::array{mode}) key(selected) {
+                        Deck(awake: !traveling && (!idle || !s.playing), prefs: prefs, mode: selected, width: width, height: height, s: s, panel: panel, peeking: peeking,
+                             cue: cine::caption_band(s,width,height,prefs.captions.margin,mode,cue_height),
+                             hold: { (h) => on_deck = h; },
+                             show: { (p) => panel = panel == p ? cine::no_panel : p; idle = false; ++activity; },
+                             send: { (a,v) =>
+                                 if (a == cine::toggle_screen) { screen(); return; }
+                                 if (a == cine::show_preview) { peeking = v > 0; return; }
+                                 if (a >= cine::choose_page) { prefs = cine::adjust(prefs,a,v); if (embedded) cine::remember(prefs,mode); return; }
+                                 if (panel == cine::speed_menu) panel = cine::no_panel;
+                                 if (a == cine::toggle) on_deck = false;
+                                 s = cine::command(a,v); idle = false; ++activity;
+                             })
+                    }
+                }
+                if (!window.is_fullscreen()) {
+                    node {
+                        layout(width: .fill, height: 162)
+                        hit_test(policy: .none)
+                        layer(opacity: prefs.focused ? 0.f : 1.f)
+                        transition(opacity: console_fade())
+                        image(source: cine::shade(), fit: .fill, radius: 0)
+                    }
+                    PlayerTopBar(awake: !traveling && (!idle || !s.playing), concealed: prefs.focused != 0,
+                                 hold: { (h) => on_top = h; }) {
+                        Header(s: s, mode: mode, width: width, embedded: embedded, floating: floating,
+                               detach: { detach(); }, leave: { panel = cine::no_panel; help = false; leave(); }, guide: { panel = cine::no_panel; help = true; },
+                               choose: { (i) => panel = cine::no_panel; mode = i; if (embedded) cine::remember(prefs,mode); on_deck = false; peeking = false; idle = false; ++activity; })
+                    }
+                }
+            }
+        }
+        if (!notice.empty()) {
+            node {
+                layout(width: .fill, height: 151)
+                stack(h: .center, v: .end)
+                hit_test(policy: .none)
+                timer(enabled: true, delay_ms: 3200, restart: message_id, on_timeout: { notice.clear(); })
+                node {
+                    layout(pad_x: 18, pad_y: 11)
+                    paint(color: panel_ink(), radius: 12)
+                    Text(content: notice, size: 14.0f, color: white_ink())
+                }
+            }
+        }
+        if (dropping) { DropHint() }
+        if (help) { KeyGuide(movable: embedded && !window.is_fullscreen(), dismiss: { help = false; }) }
+    }
+}

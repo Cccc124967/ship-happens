@@ -1,0 +1,5 @@
+// Keep the same public inputs in the JMN editor and direct jmnc previews.
+// The CMake target binds these aliases to the lab's menu-enabled SDK views.
+import "std"
+export RelayTextArea = TextArea
+export RelayTextField = TextField

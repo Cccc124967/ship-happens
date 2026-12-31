@@ -1,0 +1,12 @@
+/build*/
+/bin/
+/third_party/ffmpeg/
+/.vs/
+/.vscode/
+/.cache/
+__pycache__/
+*.dpapi
+*.p8
+*.key
+*.pfx
+.env

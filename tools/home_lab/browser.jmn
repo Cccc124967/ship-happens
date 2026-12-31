@@ -1,0 +1,542 @@
+import "std"
+import "editor.jmn"
+import "movie.jmn"
+import cpp "movie_host.h"
+import cpp "music_source.h"
+import "../../ui/file_viewer.jmn"
+import cpp "reader.h"
+import cpp "lyric_input.h"
+import "../../ui/relay_scene.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/home_frame.jmn"
+import "../../ui/svg_icon.jmn"
+import "controls.jmn"
+import "navigation.jmn"
+import "account.jmn"
+import "settings.jmn"
+import cpp "window_chrome.h"
+import cpp "feedback.h"
+import "layouts.jmn"
+import "pager.jmn"
+import "file_menu.jmn"
+import cpp "menu_items.h"
+import "preview.jmn"
+import "clipboard.jmn"
+import cpp "catalog.h"
+
+func lab_margin(w: Float) -> Float { return w < 700 ? 16.0f : home_inset(); }
+func shelf_width(w: Float, h: Float) -> Float { return w >= 1080 && h >= 654 ? 192.0f : 0.0f; }
+func tile_height(h: Float, large: Bool) -> Float {
+    return large ? std::clamp((h-60.0f)/2,190.0f,316.0f) : std::clamp((h-60.0f)/3,136.0f,180.0f);
+}
+func rail_size(w: Float) -> Float {
+    return w < 820 ? 0.0f : w < 980 ? 246.0f : 292.0f;
+}
+
+func movie_bounds(w: Float, h: Float, page: Int, progress: Float) -> lab::MovieBox {
+    const auto margin = lab_margin(w);
+    const auto rail = page == lab::list_view ? rail_size(w-2*margin) : 0.f;
+    return lab::movie_box(w,h,margin,rail,progress);
+}
+
+@View LabTools {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let menu: Bool
+    let compact: Bool
+    let narrow: Bool
+    let minimal: Bool = false
+    @Event act: (Int,Int) -> Void
+    @Event search: (String) -> Void
+    node {
+        layout(width: .fill, height: 46)
+        linear(axis: .horizontal, gap: narrow ? 5 : 10, cross: .center)
+        input(enabled: !data.preview)
+        layer(opacity: data.preview && !data.closing ? 0.0f : 1.0f)
+        transition(opacity: data.closing ? lab_ease(180,110) : lab_ease(90,0))
+        hit_test(policy: data.preview ? .none : .passthrough)
+        if (menu && !(minimal && lab::production && data.is_folder())) {
+            LabAction(icon: lab::glyph_menu(daylight), hint: data.in_public ? "选择发布者" : "浏览文件与目录", selected: true, on_click: { act(lab::panel,lab::navigation); })
+        }
+        if (lab::production ? data.is_folder() : !compact && lab::subfolder(data.area)) {
+            LabAction(icon: lab::glyph_back(daylight), hint: "返回上一级  ·  当前位于 "+lab::directory_path(data.area), lift: 0,
+                      on_click: { act(lab::production ? lab::folder_up : lab::go,lab::parent_area(data.area)); })
+        }
+        node {
+            layout(max_width: narrow ? 82 : compact ? 114 : 148)
+            Text(content: data.multi_select && compact ? data.selection_label() : data.heading(),
+                 max_lines: 1, overflow: .ellipsis, size: data.multi_select && narrow ? 14.0f : narrow ? 16.0f : compact ? 20.0f : 25.0f,
+                 weight: 700, color: data.multi_select && compact ? home_accent(daylight) : home_ink(daylight), wrap: .none)
+        }
+        if (data.area != lab::clips) {
+            if (!compact) {
+                Text(content: data.multi_select ? data.selection_label() : data.total(), size: 13.0f,
+                     color: data.multi_select ? home_accent(daylight) : home_muted(daylight), wrap: .none)
+            }
+            if (!narrow) { node { layout(grow: 1, min_width: 0) } }
+            LabAction(icon: data.multi_select ? lab::glyph_close(true) : lab::glyph_multi(daylight),
+                      title: data.multi_select ? "取消" : "多选", selected: true, bright: data.multi_select,
+                      hint: data.multi_select ? "退出多选并清空选择" : "勾选文件和文件夹，拖动任一已选项批量下载",
+                      lift: -1.5f, on_click: { act(lab::toggle_multi,0); })
+            node {
+                layout(width: narrow ? .auto : compact ? 164 : 216, grow: narrow ? 1 : 0, min_width: 0, height: 40, pad_x: narrow ? 6 : 10)
+                linear(axis: .horizontal, gap: 4, cross: .center)
+                paint(color: home_surface(daylight), radius: 12)
+                border(color: home_rule(daylight), width: 1, radius: 12)
+                if (!minimal || data.query.empty()) { SvgGlyph(icon: lab::glyph_find(daylight), size: 18.0f) }
+                node {
+                    layout(grow: 1, min_width: 0)
+                    RelayTextField(value: data.query, placeholder: narrow ? "搜索" : "搜索文件", size: 14.0f, background_color: plain(),
+                              border_color: plain(), focus_color: plain(), text_color: home_ink(daylight), placeholder_color: home_muted(daylight),
+                              on_change: { (v) => search(v); })
+                }
+                if (!data.query.empty()) {
+                    LabAction(icon: lab::glyph_close(daylight), small: true, hint: "清空搜索", tilt: 24, lift: 0, on_click: { search(""); })
+                }
+            }
+            LabAction(icon: lab::glyph_order(daylight), title: compact ? "" : data.order == lab::by_type ? "按类型" : data.order == lab::by_time ? "按日期" : data.order == lab::by_size ? "按大小" : "按名称",
+                      hint: data.order == lab::by_type ? "切换为按上传日期排序" : "切换为按内容类型排序", selected: true,
+                      on_click: { act(lab::sort,data.order == lab::by_type ? lab::by_time : lab::by_type); })
+            if (!narrow || lab::production) {
+                LabAction(icon: lab::glyph_reset(daylight), hint: "刷新", tilt: -35, lift: 0, enabled: !data.busy() && !data.refreshing(), on_click: { act(lab::refresh_list,0); })
+            }
+            if (!data.in_public) {
+                LabAction(icon: lab::glyph_up(true), title: minimal ? "" : narrow ? "上传" : "上传文件", bright: true,
+                          hint: lab::production ? "上传文件和本地工具" : "模拟上传示例文件", enabled: !data.busy() && !data.syncing, on_click: { act(lab::ask_upload,0); })
+            }
+        }
+    }
+}
+
+@View MovieMotion {
+    let stage: Int
+    let data: lab::Library
+    let width: Float
+    let height: Float
+    let expanded: Bool
+    let cinema: Float
+    let home: Bool
+    @State resized: Int = 0
+    @State returning: Bool = false
+    @Event progress: (Float) -> Void
+    @Event photo_progress: (Float) -> Void
+    @Event zoom: (Bool) -> Void
+    @Event restore: (Bool) -> Void
+    @Event route_movie: (Int) -> Void
+    node {
+        layout(width: 0, height: 0)
+        // The same progress drives both bars and the live video viewport.
+        node {
+            layout(width: expanded ? 100.f : 0.f, height: 0, on_resize: { (w,h) => progress(std::clamp(w/100.f,0.f,1.f)); })
+            transition(width: film_motion())
+            hit_test(policy: .none)
+            timer(enabled: stage == lab::taking_off && expanded, on_timeout: { zoom(false); })
+        }
+        // Images share the in-window curve but never touch the native
+        // fullscreen/video state. The current preview stays mounted.
+        node {
+            layout(width: home && data.immersive ? 100.f : 0.f, height: 0,
+                   on_resize: { (w,h) => photo_progress(std::clamp(w/100.f,0.f,1.f)); })
+            transition(width: film_motion())
+            hit_test(policy: .none)
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: stage != lab::stopped && (!home || !lab::movie_present(data) ||
+                           (stage == lab::local_movie && !lab::movie_selected(data))), on_timeout: {
+                zoom(false); returning = false; restore(false);
+                lab::stop_movie(); route_movie(lab::stopped);
+            })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: stage == lab::recalling && !returning, on_timeout: {
+                if (lab::movie_selected(data) && !expanded && cinema == 0.f && data.modal == lab::none) {
+                    lab::dock(window,movie_bounds(width,height,data.page,0.f));
+                    route_movie(lab::returning_movie);
+                } else {
+                    restore(true);
+                    zoom(false); returning = true;
+                }
+            })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: returning && stage == lab::recalling, delay_ms: browse_ms(), on_timeout: {
+                lab::dock(window,movie_bounds(width,height,data.page,0.f));
+                returning = false; restore(false);
+                route_movie(lab::returning_movie);
+            })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: stage == lab::returning_movie, delay_ms: 30, restart: resized, on_timeout: {
+                lab::dock(window,movie_bounds(width,height,data.page,0.f));
+                ++resized;
+            })
+        }
+    }
+}
+
+@View EmptyLibrary {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    @Event clear_search: () -> Void
+    @Event show_all: () -> Void
+    node {
+        linear(axis: .vertical, cross: .center, gap: 13)
+        Text(content: data.read_failed() ? "文件列表读取失败，请刷新重试" : data.reading() ? "正在读取文件…" : !data.query.empty() ? "没有匹配的文件" : data.area == lab::favorites ? "还没有收藏" :
+             data.area == lab::expiring ? "没有即将到期的文件" : data.area == lab::links ? "还没有取件链接" :
+             data.area == lab::published ? "还没有公开的文件" : lab::production && data.is_folder() ? "文件夹为空" : "还没有文件", size: 18.0f, weight: 600, color: home_ink(daylight))
+        if (lab::production && data.is_folder() && !data.loading && !data.list_failed && data.query.empty()) {
+            Text(content: "拖入文件或文件夹，上传到这里", size: 14.f, color: home_muted(daylight))
+        } else if (!data.query.empty()) {
+            LabAction(icon: lab::glyph_back(daylight), title: "清空搜索", selected: true, on_click: { clear_search(); })
+        } else if (data.in_public) {
+            if (!data.public_loading) {
+                LabAction(icon: lab::glyph_reset(daylight), title: data.public_failed ? "重试" : "刷新", selected: true, on_click: { show_all(); })
+            }
+        } else {
+            LabAction(icon: lab::glyph_back(daylight), title: "查看全部", selected: true, on_click: { show_all(); })
+        }
+    }
+}
+
+@View LabLayout {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let photo: Float
+    let edge: Float
+    let full: Float
+    let side: Float
+    let width: Float
+    let height: Float
+    let rail: Float
+    @Event act: (Int,Int) -> Void
+    @Event search: (String) -> Void
+    @State ready: Bool = !lab::animated()
+    @State fold: Float = 0.0f
+    @State backdrop: Float = 1.0f
+    @State menu: lab::MenuTarget
+    @State sort_start: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        timer(enabled: !ready, on_timeout: { ready = true; })
+        layer(opacity: ready ? 1.0f : 0.0f)
+        transform(translate_y: ready ? 0.0f : 12.0f, scale_x: ready ? 1.0f : 0.98f, scale_y: ready ? 1.0f : 0.98f)
+        transition(default_motion: lab_motion(), opacity: lab_ease(200,0))
+        // Reset the new positions and opacity in one frame. The scroll
+        // host and the keyed file nodes survive successive sorts.
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: sort_start, restart: data.nav_request, on_timeout: { sort_start = false; })
+        }
+        // The two tracks follow the preview state, never the window size.
+        // Resizing changes the endpoints without restarting either animation.
+        node {
+            layout(width: data.preview && !data.closing ? 100.0f : 0.0f,
+                   height: data.preview && !data.closing ? 0.0f : 100.0f,
+                   on_resize: { (w,h) => fold = w*0.01f; backdrop = h*0.01f; })
+            hit_test(policy: .none)
+            transition(width: browse_motion(), height: data.closing ? lab_ease(210,110) : TweenSpec::ease_in_out(lab_seconds(190)))
+        }
+        node {
+            // Parent-anchored tooltips read the layout rect, before transforms.
+            layout(width: width, height: height, margin_left: rail > 0 ? side*(1.0f-fold) : side)
+            linear(axis: .vertical, cross: .stretch, gap: 14)
+            timer(enabled: data.closing, delay_ms: browse_ms(), on_timeout: { act(lab::returned,0); })
+            layer(opacity: rail > 0 ? 1.f-photo : backdrop)
+            hit_test(policy: data.preview && (rail == 0 || data.closing || data.immersive || photo > 0) ? .none : .passthrough)
+            input(enabled: !data.preview || (rail > 0 && !data.closing && !data.immersive && photo == 0))
+            LabTools(data: data, menu: side == 0, compact: width < 830+(side==0 ? 50 : 0)+(lab::subfolder(data.area) ? 50 : 0),
+                     narrow: width < 670, minimal: width < 505,
+                     act: { (a,i) =>
+                         if (a == lab::sort) sort_start = lab::animated();
+                         act(a,i);
+                     }, search: { (v) => search(v); })
+            node {
+                layout(width: .fill, grow: 1, min_height: 0)
+                stack(h: data.ids.empty() ? .center : .start, v: .center)
+                pointer(on_event: { (ev) =>
+                    if (lab::production && (data.is_folder() || data.area==lab::all_files) && !data.preview && menu.id<0 &&
+                        ev.phase==PointerPhase::Down && ev.button==PointerButton::Right)
+                        menu=lab::MenuTarget{lab::folder_space,ev.position.x,ev.position.y,menu.visit+1,false};
+                })
+                if (data.ids.empty()) {
+                    EmptyLibrary(data: data, clear_search: { search(""); }, show_all: { act(data.in_public ? lab::refresh_list : lab::clear,0); })
+                } else {
+                    for (sheet in std::array{data.result_page}) key(sheet) {
+                        PageArrival(animate: ready && !data.preview && !sort_start) {
+                            if (data.page == lab::list_view) {
+                                ListLayout(data: data, sort_start: sort_start,
+                                           compact: width < 742, tight: height < 395,
+                                           file_menu: { (id,x,y) => menu = lab::MenuTarget{id,x,y,menu.visit+1,data.is_saved(id)}; },
+                                           rail: data.preview && !data.closing, span: width-(width < 742 ? 26 : 44),
+                                           width: rail > 0 ? width+(rail-width)*fold : width,
+                                           pitch: height < 395 ? 56.0f : 61.0f, act: { (a,i) =>
+                                               if (a == lab::sort) sort_start = lab::animated();
+                                               act(a,i);
+                                           })
+                            } else {
+                                GalleryLayout(data: data, sort_start: sort_start,
+                                              ready: ready, large: data.page == lab::cover_view,
+                                              file_menu: { (id,x,y) => menu = lab::MenuTarget{id,x,y,menu.visit+1,data.is_saved(id)}; },
+                                              cols: lab::columns(width,data.page == lab::cover_view),
+                                              height: tile_height(height-(has_page_footer(data.page_count(),data.multi_select) ? 54.f : 0.f),data.page == lab::cover_view),
+                                              act: { (a,i) => act(a,i); })
+                            }
+                        }
+                    }
+                }
+            }
+            if (has_page_footer(data.page_count(),data.multi_select)) {
+                FilePager(page: data.result_page, pages: data.page_count(), preview: data.preview, closing: data.closing,
+                          selecting: data.multi_select, marked: data.multi_select && data.page_selected(),
+                          compact: data.multi_select && compact_page_toggle(width,data.page_count()),
+                          turn: { (p) => menu.id=-1; act(lab::turn_page,p); },
+                          toggle: { menu.id=-1; act(lab::toggle_page_selection,data.result_page); })
+            }
+        }
+        for (visible in std::array{data.preview}) key(visible) {
+            if (visible) {
+                FocusPreview(data: data, inset: rail > 0 ? rail+16 : 0,
+                             photo: photo, box: lab::movie_box(full+2.f*edge,height+224.f,edge,rail,photo),
+                             w: full-(rail > 0 ? rail+16 : 0), h: height-60,
+                             act: { (a,i) => act(a,i); })
+            }
+        }
+        for (visit in lab::menu_visits(menu.id != -1,menu.visit)) key(visit) {
+            FileMenu(x: menu.x, y: menu.y, items: lab::file_commands(data,menu,daylight),
+                     act: { (a) =>
+                        if (menu.id==lab::folder_space && (data.is_folder() || data.area==lab::all_files)) act(a,a==lab::panel ? lab::new_folder : 0);
+                        else if (data.on_page(menu.id)) act(a,menu.id);
+                     },
+                     finished: { if (menu.visit == visit) menu.id = -1; })
+        }
+    }
+}
+
+// Restart on each successful drop, independently of the completion message at the bottom.
+@View DragDownloadNote {
+    @Context daylight: Bool = false
+    let count: Int
+    @State phase: Int = lab::animated() && !saya::Window::system_reduced_motion() ? 0 : 1
+    node {
+        layout(width: .fill, height: .fill, pad_bottom: 24)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        timer(enabled: phase<3, restart: phase, delay_ms: phase==0 ? 0 : phase==1 ? 1350 : lab::duration(240),
+              on_timeout: {
+                  if (!lab::animated() || saya::Window::system_reduced_motion()) phase=3;
+                  else ++phase;
+              })
+        if (phase<3) {
+            node {
+                layout(height: 44, pad_left: 10, pad_right: 18)
+                linear(axis: .horizontal, gap: 9, cross: .center)
+                paint(color: home_surface(daylight), radius: 22)
+                border(color: home_rule(daylight), width: 1, radius: 22)
+                shadow(color: Color(0,0.01,0.05,0.22), radius: 22, blur: 18, offset_y: 5)
+                transform(translate_y: phase==0 ? 16.f : phase==1 ? 0.f : -20.f)
+                layer(opacity: phase==1 ? 1.f : 0.f)
+                transition(translate_y: phase==2 ? lab_ease(240,0) : lab_motion(),
+                           opacity: lab_ease(phase==2 ? 220 : 145,0))
+                node {
+                    layout(width: 26, height: 26)
+                    stack(h: .center, v: .center)
+                    paint(color: signal(), radius: 13)
+                    SvgGlyph(icon: lab::glyph_down(true), size: 18.f)
+                }
+                Text(content: count>1 ? "正在开始下载 "+std::to_string(count)+" 项" : "正在开始下载",
+                     color: home_ink(daylight), size: 15.f, weight: 600, wrap: .none)
+            }
+        }
+    }
+}
+
+@View TransferNote {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    @Event cancel: () -> Void
+    @State show: Bool = false
+    @State leaving: Bool = false
+    node {
+        layout(width: .fill, height: .fill, pad_bottom: 12)
+        stack(h: .center, v: .end)
+        layer(opacity: data.modal==lab::notices ? 0.f : 1.f)
+        hit_test(policy: leaving || !data.busy() ? .none : .passthrough)
+        input(enabled: !leaving && data.busy())
+        timer(enabled: !show, on_timeout: { show = true; })
+        node {
+            layout(max_width: 348, pad_x: 18, pad_y: 10)
+            linear(axis: .vertical, gap: 8, cross: .stretch)
+            paint(color: home_bg(daylight), radius: 15)
+            border(color: Color(0.46,0.54,0.78,0.65), width: 1, radius: 15)
+            timer(enabled: !data.busy() && !leaving, delay_ms: 2000, on_timeout: { leaving = true; })
+            transform(translate_y: show && !leaving ? 0.0f : 22.0f)
+            layer(opacity: show && !leaving ? 1.0f : 0.0f)
+            transition(default_motion: lab_motion(), opacity: TweenSpec::ease_out(0.16))
+            Row(gap: 10) {
+                SvgGlyph(icon: data.notice_failed ? lab::glyph_details(daylight) : data.busy() ?
+                         (data.sending ? lab::glyph_up(daylight) : lab::glyph_down(daylight)) : lab::glyph_check(daylight), size: 18.0f)
+                node { layout(max_width: 246) Text(content: data.notice, color: data.notice_failed ? home_danger(daylight) : home_ink(daylight), weight: 500, size: 14.0f, max_lines: 3, overflow: .ellipsis) }
+                if (!lab::production && data.busy()) {
+                    Text(content: lab::file(data.transfer).name, color: home_muted(daylight), size: 13.0f)
+                    LabAction(icon: lab::glyph_close(daylight), hint: "取消传输", small: true, tilt: -30, on_click: { cancel(); })
+                }
+            }
+            if (data.busy() && !lab::production) {
+                node {
+                    layout(width: .fill, height: 3)
+                    paint(color: home_rule(daylight), radius: 2)
+                    node {
+                        layout(width: .fill, height: .fill)
+                        paint(color: home_accent(daylight), radius: 2)
+                        transform(scale_x: show ? 1.0f : 0.0f, pivot_x: 0)
+                        transition(scale_x: TweenSpec::ease_in_out(1.15))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View BrowserBody {
+    let data: lab::Library
+    let photo: Float
+    let edge: Float
+    let width: Float
+    let height: Float
+    let side: Float
+    @Event act: (Int,Int) -> Void
+    @Event search: (String) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        // RelaySheet traps keyboard input. Keep the underlying row eligible
+        // for JMN's modal focus snapshot until the sheet has unmounted.
+        input(enabled: data.modal == lab::none || data.modal == lab::quick_view)
+        hit_test(policy: data.modal == lab::none ? .passthrough : .none)
+        if (side > 0) {
+            node {
+                layout(width: side-22, height: .fill)
+                layer(opacity: data.preview && !data.closing ? 0.0f : 1.0f)
+                transform(translate_x: data.preview && !data.closing ? -30.0f : 0.0f)
+                transition(default_motion: data.prefs.motion == 2 ? lab_ease(0,0) : browse_motion(), opacity: data.closing ? lab_ease(190,140) : lab_ease(110,0))
+                hit_test(policy: data.preview ? .none : .passthrough)
+                input(enabled: !data.preview)
+                Navigator(data: data, height: height, act: { (a,i) => act(a,i); })
+            }
+        }
+        for (scope in std::array{data.in_public ? std::string("public:")+std::to_string(data.publisher)+":"+std::to_string(data.page) : std::to_string(data.page+10*data.area+100*data.prefs.motion)}) key(scope) {
+            if (data.area != lab::clips) {
+                LabLayout(data: data, full: width, width: width-side, height: height, side: side, photo: photo, edge: edge,
+                          rail: data.page == lab::list_view ? rail_size(width) : 0.0f,
+                          act: { (a,i) => act(a,i); }, search: { (v) => search(v); })
+            }
+        }
+        // Keep the clipboard mounted. Reset its entrance pose immediately
+        // when hidden, even if the previous entrance is still running.
+        node {
+            layout(width: .fill, height: .fill, visibility: data.area == lab::clips ? .visible : .hidden)
+            stack(h: .start, v: .start)
+            layer(opacity: data.area == lab::clips ? 1.0f : 0.0f)
+            transform(translate_y: data.area == lab::clips ? 0.0f : 12.0f,
+                      scale_x: data.area == lab::clips ? 1.0f : 0.98f, scale_y: data.area == lab::clips ? 1.0f : 0.98f)
+            transition(default_motion: data.area == lab::clips ? lab_motion() : lab_ease(0,0),
+                       opacity: lab_ease(data.area == lab::clips ? 200 : 0,0))
+            hit_test(policy: data.area == lab::clips ? .passthrough : .none)
+            input(enabled: data.area == lab::clips)
+            node {
+                layout(width: width-side, height: .fill, margin_left: side)
+                linear(axis: .vertical, gap: 14, cross: .stretch)
+                // Reserve the toolbar height while hidden so the scroll range stays unchanged.
+                node {
+                    layout(width: .fill, height: 46)
+                    if (data.area == lab::clips) {
+                        LabTools(data: data, menu: side == 0, compact: width < 765, narrow: width < 608,
+                                 act: { (a,i) => act(a,i); }, search: { (v) => search(v); })
+                    }
+                }
+                node {
+                    layout(width: .fill, grow: 1, min_height: 0)
+                    ClipBoardPage(active: data.area == lab::clips, width: width-side, height: height-60,
+                                  ask: data.prefs.ask_retention, retention: data.prefs.retention,
+                                  choosing: data.modal==lab::confirm_clip, answer: data.clip_answer, answer_id: data.clip_revision,
+                                  confirm: { act(lab::panel,lab::confirm_clip); })
+                }
+            }
+        }
+    }
+}
+
+@View LabTitle {
+    @Context daylight: Bool = false
+    let music_docked: Bool = false
+    let data: lab::Library
+    let width: Float
+    let height: Float
+    let home: Bool
+    let flying: Bool
+    let cinema: Float
+    let expanded: Bool
+    @Event act: (Int,Int) -> Void
+    // Keep the view switcher clear of the flying parcel and wordmark.
+    node {
+        layout(width: .fill, height: 144, pad_right: lab_margin(width), visibility: !home && !flying ? .hidden : .visible)
+        stack(h: .end, v: .center)
+        hit_test(policy: home && !flying && !expanded && data.modal == lab::none && cinema == 0 ? .passthrough : .none)
+        layer(opacity: home && !expanded ? 1.0f : 0.0f)
+        transform(translate_y: -144.f*cinema)
+        transition(opacity: home_motion())
+        node {
+            linear(axis: .horizontal, gap: width < 560 ? 8 : 16, cross: .center)
+            transform(translate_y: music_docked && width < 750 ? 1.f : width < 520 ? 10.0f : 0.0f)
+            input(enabled: home && !flying && !expanded && data.modal == lab::none && cinema == 0)
+            node {
+                linear(axis: .horizontal, gap: 16, cross: .center)
+                input(enabled: !data.preview)
+                hit_test(policy: data.preview ? .none : .passthrough)
+                layer(opacity: data.preview && !data.closing ? 0.0f : 1.0f)
+                transform(translate_y: data.preview && !data.closing ? -8.0f : 0.0f)
+                transition(default_motion: data.prefs.motion == 2 ? lab_ease(0,0) : lab_motion(), opacity: lab_ease(180,0))
+                if (!lab::production && width >= 855 && !music_docked) { Text(content: "离线预览", color: home_muted(daylight), size: 13.0f) }
+                if (data.area != lab::clips) {
+                    LayoutPicker(page: data.page, motion: data.prefs.motion, narrow: width < (music_docked ? 980 : 690), choose: { (i) => act(lab::mode,i); })
+                }
+            }
+            node {
+                layout(width: 40, height: 40)
+                stack(h: .end, v: .start)
+                LabAction(icon: lab::glyph_bell(daylight), hint: data.transfer_count>0 ?
+                          std::string("通知 · ")+std::to_string(data.transfer_count)+" 个传输任务" : data.transfer_errors ? "通知 · 传输失败" : "通知",
+                          tilt: 18, lift: 0, on_click: { act(lab::panel,lab::notices); })
+                if (data.transfer_count || data.transfer_errors) {
+                    node {
+                        layout(height: 17, min_width: 17, pad_x: 4)
+                        stack(h: .center, v: .center)
+                        paint(color: data.transfer_errors ? home_warning(daylight) : home_accent(daylight), radius: 9)
+                        transform(translate_x: 3, translate_y: -2)
+                        hit_test(policy: .none)
+                        Text(content: data.transfer_count>99 ? "99+" : data.transfer_count ? std::to_string(data.transfer_count) : "!",
+                             size: 11.f, weight: 700, color: home_ink(!daylight), wrap: .none)
+                    }
+                } else if (data.unread) {
+                    node {
+                        layout(width: 8, height: 8)
+                        paint(color: home_accent(daylight), radius: 4)
+                        transform(translate_x: -6, translate_y: 6)
+                        hit_test(policy: .none)
+                    }
+                }
+            }
+            if (shelf_width(width,height) == 0) {
+                AccountDock(quota: quota_snapshot(data.quota_epoch), prefs: data.prefs, compact: true, edge: lab_margin(width), open: { (tab) => act(lab::settings_tab,tab); })
+            } else {
+                LabAction(icon: lab::glyph_tune(daylight), hint: "程序设置", selected: true, lift: -2,
+                          on_click: { act(lab::settings_tab,2); })
+            }
+        }
+    }
+}

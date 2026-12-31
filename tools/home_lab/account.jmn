@@ -1,0 +1,122 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "controls.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+import cpp "avatars.h"
+import cpp "quota.h"
+
+func quota_ink(level: Int) -> Color {
+    return level == 2 ? Color(1,0.447,0.494,1) : level == 1 ? Color(1,0.824,0.396,1) : Color(0.396,0.894,0.624,1);
+}
+
+// The epoch makes remote quota changes reactive even if no settings changed.
+func quota_snapshot(epoch: Int) -> lab::QuotaSnapshot {
+    (void)epoch;
+    return lab::QuotaSnapshot{lab::usage,lab::usage_percent(lab::usage),lab::quota_details()};
+}
+
+@View UsageButton {
+    @Context daylight: Bool = false
+    let prefs: lab::Preferences
+    let quota: lab::QuotaSnapshot
+    let compact: Bool
+    let edge: Float
+    @Event open: () -> Void
+    @State over: Bool = false
+    @State focused: Bool = false
+    @State shown: Bool = false
+    @State visit: Int = 0
+    node {
+        layout(width: 38, height: 42)
+        stack(h: .center, v: .center)
+        cursor(style: .hand)
+        focus(on_state: { (f,v) => focused = f && v; if (!focused) shown = false; })
+        border(color: focused ? home_accent(daylight) : plain(), width: 1, radius: 11)
+        input(on_state: { (h,p) =>
+            if (h && !over) ++visit;
+            over = h;
+            if (!h) shown = false;
+        }, on_click: { shown = false; open(); })
+        timer(enabled: over || focused, delay_ms: hover_delay_ms(), restart: visit, on_timeout: { shown = over || focused; })
+        node {
+            layout(width: 28, height: 28)
+            image(source: lab::ring(quota.used,lab::level(quota.used,prefs)), fit: .contain)
+            transform(scale_x: over && lab::animated() ? 1.09f : 1.0f, scale_y: over && lab::animated() ? 1.09f : 1.0f)
+            transition(default_motion: SpringSpec::snappy())
+            hit_test(policy: .none)
+        }
+        // Keep the rest pose mounted. The timer changes just the spring target.
+        node {
+            popover(attach: .parent, placement: compact ? .bottom : .top, flip: true, kind: .display)
+            layout(width: lab::production ? 246 : 194, height: 80)
+            stack(h: .center, v: .center)
+            hit_test(policy: .none)
+            layer(opacity: shown ? 1.0f : 0.0f)
+            transform(scale_x: shown ? 1.0f : 0.68f, scale_y: shown ? 1.0f : 0.68f, pivot_x: compact ? 1.f-(23.f+edge)/(lab::production ? 246.f : 194.f) : 0.5f, pivot_y: compact ? 0.0f : 1.0f)
+            transition(default_motion: shown ? SpringSpec::bouncy() : SpringSpec::snappy(), opacity: lab_ease(shown ? 120 : 90,0))
+            node {
+                layout(width: 12, height: 12)
+                paint(color: white_ink(), radius: 3)
+                transform(rotation_deg: 45, translate_x: compact ? (lab::production ? 100.f : 74.f)-edge : 0.0f, translate_y: compact ? -29.0f : 29.0f)
+            }
+            node {
+                layout(width: .fill, height: 62, pad_x: 15)
+                linear(axis: .vertical, gap: 3, main: .center, cross: .stretch)
+                paint(color: white_ink(), radius: 14)
+                node {
+                    layout(width: .fill)
+                    linear(axis: .horizontal, cross: .center, gap: 6)
+                    node { layout(width: 9, height: 9) paint(color: quota_ink(lab::level(quota.used,prefs)), radius: 5) }
+                    Text(content: "已用空间", size: 13.0f, weight: 600, color: midnight())
+                    node { layout(grow: 1) }
+                    Text(content: quota.percent, size: 14.0f, weight: 700, color: midnight())
+                }
+                Text(content: quota.details, size: 12.0f, color: quiet_ink(), wrap: .none, max_lines: 1, overflow: .ellipsis)
+            }
+        }
+    }
+}
+
+@View AccountDock {
+    @Context daylight: Bool = false
+    let prefs: lab::Preferences
+    let quota: lab::QuotaSnapshot = quota_snapshot(0)
+    let compact: Bool = false
+    let edge: Float = 0.0f
+    @Event open: (Int) -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(width: compact ? 80 : .fill, height: compact ? 44 : 62)
+        linear(axis: .horizontal, gap: 2, cross: .center)
+        node {
+            layout(grow: 1, min_width: 0, height: compact ? 40 : 54, pad_x: compact ? 2 : 6)
+            linear(axis: .horizontal, gap: 9, cross: .center)
+            paint(color: over && !compact ? home_rule(daylight) : plain(), radius: 14)
+            border(color: ring ? home_accent(daylight) : plain(), width: 1, radius: 14)
+            transition(background_color: lab_ease(140,0))
+            cursor(style: .hand)
+            focus(on_state: { (f,v) => ring = f && v; })
+            input(on_state: { (h,p) => over = h; held = p; }, on_click: { open(0); })
+            node {
+                layout(width: compact ? 35 : 40, height: compact ? 35 : 40)
+                image(source: lab::avatar(prefs.avatar), fit: .contain)
+                hit_test(policy: .none)
+                transform(scale_x: held && lab::animated() ? 0.91f : over && lab::animated() ? 1.06f : 1.0f, scale_y: held && lab::animated() ? 0.91f : over && lab::animated() ? 1.06f : 1.0f,
+                          rotation_deg: over && lab::animated() ? -7.0f : 0.0f)
+                transition(default_motion: SpringSpec::snappy())
+            }
+            if (!compact) {
+                node {
+                    layout(grow: 1, min_width: 0)
+                    linear(axis: .vertical, gap: 2, cross: .stretch)
+                    Text(content: prefs.nickname, size: 15.0f, weight: 700, color: home_ink(daylight), overflow: .ellipsis, wrap: .none, max_lines: 1)
+                    Text(content: lab::production ? "账号与设置" : "个人设置", size: 12.0f, color: home_muted(daylight), wrap: .none, max_lines: 1, overflow: .ellipsis)
+                }
+            }
+        }
+        UsageButton(prefs: prefs, quota: quota, compact: compact, edge: edge, open: { open(1); })
+    }
+}

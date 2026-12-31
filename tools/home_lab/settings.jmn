@@ -1,0 +1,685 @@
+import "std"
+import "account.jmn"
+import "account_actions.jmn"
+import "editor.jmn"
+import "../../ui/svg_icon.jmn"
+import "controls.jmn"
+import "cleanup_panel.jmn"
+import "sheet_strip.jmn"
+import "../../ui/modal_sheet.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/motion_style.jmn"
+import "../../ui/relay_switch.jmn"
+import "../../ui/elastic_rail.jmn"
+import "../../ui/pdf/file_picker.jmn"
+import cpp "live_art.h"
+import cpp "catalog.h"
+import cpp "avatars.h"
+import cpp "quota.h"
+import cpp "clip_model.h"
+import cpp "relay_update.h"
+
+@View Portrait {
+    @Context daylight: Bool = false
+    let idx: Int
+    let active: Bool
+    @Event select: () -> Void
+    @State focused: Bool = false
+    @State over: Bool = false
+    @State held: Bool = false
+    node {
+        layout(width: 52, height: 52)
+        stack(h: .center, v: .center)
+        border(color: active ? home_accent(daylight) : focused || over ? home_muted(daylight) : plain(), width: 2, radius: 26)
+        cursor(style: .hand)
+        focus(on_state: { (f,v) => focused = f && v; })
+        input(on_state: { (h,p) => over = h && lab::animated(); held = p && lab::animated(); }, on_click: { select(); })
+        node {
+            layout(width: 42, height: 42)
+            image(source: lab::avatar(idx), fit: .contain)
+            hit_test(policy: .none)
+            transform(translate_y: over ? -2.0f : 0.0f, rotation_deg: over ? (idx%2 ? 9.0f : -9.0f) : 0.0f,
+                      scale_x: held ? 0.87f : over || active ? 1.03f : 0.94f, scale_y: held ? 0.87f : over || active ? 1.03f : 0.94f)
+            transition(default_motion: SpringSpec::bouncy())
+        }
+        node {
+            layout(width: 17, height: 17)
+            stack(h: .center, v: .center)
+            paint(color: signal(), radius: 10)
+            hit_test(policy: .none)
+            transform(translate_x: 18, translate_y: 18, scale_x: active ? 1.0f : 0.45f, scale_y: active ? 1.0f : 0.45f)
+            layer(opacity: active ? 1.0f : 0.0f)
+            transition(default_motion: SpringSpec::bouncy(), opacity: lab_ease(120,0))
+            SvgGlyph(icon: lab::glyph_check(true), size: 14.0f)
+        }
+    }
+}
+
+// The pending logout belongs to this tab. Leaving it cancels the wait.
+@View SignOutButton {
+    let card_width: Float
+    let enabled: Bool
+    @Event sign_out: () -> Void
+    @State waiting: Bool = false
+    @State poll_tick: Int = 0
+    @State focused: Bool = false
+    @State over: Bool = false
+    @State held: Bool = false
+    node {
+        layout(width: .fill, height: 40)
+        stack(h: .center, v: .center)
+        timer(enabled: waiting && enabled, delay_ms: 60, restart: poll_tick, on_timeout: {
+            ++poll_tick;
+            if (waiting && enabled && !lab::clip_busy()) { waiting = false; sign_out(); }
+        })
+        node {
+            layout(width: card_width * (2.f / 3.f), height: .fill)
+            stack(h: .center, v: .center)
+            cursor(style: .hand)
+            focus(enabled: enabled, on_state: { (f,v) => focused = f && v; })
+            input(enabled: enabled, on_state: { (h,p) => over = h; held = p; }, on_click: {
+                if (!enabled) return;
+                if (waiting) waiting = false;
+                else if (lab::clip_busy()) waiting = true;
+                else sign_out();
+            })
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .center, v: .center)
+                hit_test(policy: .none)
+                paint(color: held ? Color(0.67,0.11,0.18,1) : over ? Color(0.84,0.18,0.26,1) : Color(0.78,0.15,0.23,1), radius: 12)
+                border(color: focused ? white_ink() : plain(), width: 2, radius: 12)
+                transform(scale_x: held && lab::animated() ? 0.965f : 1.f, scale_y: held && lab::animated() ? 0.965f : 1.f)
+                transition(scale_x: SpringSpec::snappy(), scale_y: SpringSpec::snappy(), background_color: lab_ease(140,0))
+                Text(content: waiting ? "同步中 · 取消退出" : "退出登录", size: 14.f, weight: 600, color: white_ink())
+            }
+        }
+    }
+}
+
+@View AccountForm {
+    @Context daylight: Bool = false
+    let prefs: lab::Preferences
+    let code: String
+    let card_width: Float
+    let enabled: Bool
+    @Event sign_out: () -> Void
+    @Event identify: (String) -> Void
+    @Event operate: (Int) -> Void
+    @Event rename: (String) -> Void
+    @Event select: (Int) -> Void
+    @Event publish_as: (Int) -> Void
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, gap: lab::production ? 3 : 8, cross: .stretch)
+        if (lab::production) { AccountIdentity(account: prefs.account) }
+        node {
+            layout(width: .fill, height: 54)
+            linear(axis: .horizontal, gap: 8, cross: .center)
+            node {
+                layout(width: 68)
+                Text(content: "头像", size: 14.0f, weight: 500, color: home_ink(daylight))
+            }
+            for (idx in std::array{0,1,2,3}) key(idx) {
+                Portrait(idx: idx, active: idx == prefs.avatar, select: { select(idx); })
+            }
+        }
+        AccountInput(label: "昵称", value: prefs.nickname, hint: "最多 16 个字符", limit: 16, secret: false,
+                     edit: { (v) => rename(v); })
+        if (lab::production) {
+            node {
+                layout(width: .fill, height: 38)
+                linear(axis: .horizontal, cross: .center, gap: 8)
+                Text(content: "匿名发布", size: 14.f, weight: 500, color: home_ink(daylight), wrap: .none)
+                Text(content: "仅限公开区", size: 12.f, color: home_muted(daylight), wrap: .none)
+                node { layout(grow: 1) }
+                SheetStrip(group: .publish_identity, selected: prefs.publish_identity, width: std::min(card_width-192.f,264.f),
+                           interactive: enabled, choose: { (i) => publish_as(i); })
+            }
+        } else {
+            AccountInput(label: "识别码", value: code, hint: "管理员发放，演示请填 RELAY", edit: { (v) => identify(v); })
+        }
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        node {
+            layout(width: .fill, height: 32)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            if (lab::production) {
+                Text(content: "账号安全", size: 14.f, weight: 500, color: home_ink(daylight))
+                node { layout(grow: 1) }
+                Text(content: "需要管理员重置码", size: 12.f, color: home_muted(daylight))
+                LabAction(icon: lab::glyph_key(daylight), title: "更换密码", selected: true, small: true,
+                          tilt: -18, on_click: { operate(1); })
+            } else {
+                Text(content: "账号安全", size: 14.0f, weight: 500, color: home_ink(daylight))
+                node { layout(grow: 1) }
+                LabAction(icon: lab::glyph_key(daylight), title: "更换密码", selected: true, small: true, tilt: -18, on_click: { operate(1); })
+                LabAction(icon: lab::glyph_trash(daylight), title: "删除账户", danger: true, small: true, tilt: 14, on_click: { operate(2); })
+            }
+        }
+        if (lab::production) {
+            SignOutButton(card_width: card_width, enabled: enabled, sign_out: { sign_out(); })
+        }
+    }
+}
+
+@View QuotaSlider {
+    @Context daylight: Bool = false
+    let title: String
+    let value: Float
+    let ink: Color
+    let sample: Bool = false
+    @Event move: (Float) -> Void
+    @State span: Float = 200.f
+    node {
+        layout(width: .fill, height: lab::production ? 52 : 42, on_resize: { (x,y) => span = x; })
+        linear(axis: .vertical, gap: 3, cross: .stretch)
+        node {
+            layout(width: .fill)
+            linear(axis: .horizontal, gap: 7, cross: .center)
+            if (!sample) { node { layout(width: 8, height: 8) paint(color: ink, radius: 4) } }
+            Text(content: title, size: 14.0f, weight: 500, color: home_ink(daylight))
+            node { layout(grow: 1) }
+            if (!sample) { Text(content: std::to_string(int(value))+"%", size: 14.0f, weight: 700, color: daylight ? midnight() : ink) }
+        }
+        ElasticRail(span: span, value: value/100.f, tint: ink, grip: home_ink(daylight), track: rail_track(daylight),
+                    change: { (v) => move(float(int(v*100.f+.5f))); })
+    }
+}
+
+@View QuotaControls {
+    @Context daylight: Bool = false
+    let prefs: lab::Preferences
+    let quota: lab::QuotaSnapshot
+    @Event warn: (Int) -> Void
+    @Event danger: (Int) -> Void
+    @State sample: Float = lab::usage
+    node {
+        layout(width: .fill, height: lab::production ? 118 : 136)
+        linear(axis: .horizontal, cross: .center, gap: 24)
+        node {
+            layout(width: 136, height: .fill)
+            linear(axis: .vertical, cross: .center, gap: 3, main: .center)
+            paint(color: daylight ? home_bg(true) : Color(0.064,0.082,0.15,0.74), radius: 16)
+            node {
+                layout(width: 70, height: 70)
+                stack(h: .center, v: .center)
+                image(source: lab::ring(lab::production ? quota.used : sample,lab::level(lab::production ? quota.used : sample,prefs)), fit: .contain)
+                Text(content: lab::production ? quota.percent : lab::usage_percent(sample), size: 17.0f, weight: 700,
+                     color: daylight ? midnight() : quota_ink(lab::level(lab::production ? quota.used : sample,prefs)))
+            }
+            Text(content: lab::production || sample == lab::usage ? "当前用量" : "模拟用量", size: 13.0f, color: home_muted(daylight))
+            Text(content: lab::production ? quota.details : lab::usage_text(sample), size: lab::production ? 12.f : 14.f, weight: 600, color: home_ink(daylight))
+        }
+        node {
+            layout(grow: 1, min_width: 0, height: .fill)
+            linear(axis: .vertical, gap: 3, main: .center, cross: .stretch)
+            QuotaSlider(title: "变为黄色", value: float(prefs.warn), ink: quota_ink(1), move: { (v) => warn(std::clamp(int(v),1,prefs.danger-1)); })
+            QuotaSlider(title: "变为红色", value: float(prefs.danger), ink: quota_ink(2), move: { (v) => danger(std::clamp(int(v),prefs.warn+1,100)); })
+            if (!lab::production) {
+                node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+                QuotaSlider(title: "拖动预览用量", value: sample, sample: true, ink: quota_ink(lab::level(sample,prefs)), move: { (v) => sample = v; })
+            }
+        }
+    }
+}
+
+@View MediaOption {
+    @Context daylight: Bool = false
+    let icon: station::SvgIcon
+    let title: String
+    let note: String
+    let value: Bool
+    @Event toggle: (Bool) -> Void
+    node {
+        layout(width: .fill, height: lab::production ? 30 : 28)
+        linear(axis: .horizontal, gap: 9, cross: .center)
+        SvgGlyph(icon: icon, size: 18.0f)
+        Text(content: title, size: 14.0f, weight: 500, color: home_ink(daylight), wrap: .none)
+        Text(content: note, size: 12.0f, color: home_muted(daylight), wrap: .none)
+        node { layout(grow: 1) }
+        RelaySwitch(checked: value, speed_scale: lab_seconds(1000), on_change: { (v) => toggle(v); })
+    }
+}
+
+@View PreviewCacheButton {
+    @Context daylight: Bool = false
+    @State cleared: Int = -1
+    LabAction(icon: lab::glyph_trash(daylight), title: cleared<0 ? "清空缓存" : cleared ? "缓存已清空" : "暂无缓存",
+              hint: "清理缩略图、图片预览和视频首帧，保留所有传输任务", small: true, tilt: -12,
+              on_click: { cleared=lab::clear_preview_cache(); })
+}
+
+@View StorageForm {
+    @Context daylight: Bool = false
+    let prefs: lab::Preferences
+    let quota: lab::QuotaSnapshot
+    let width: Float
+    @Event warn: (Int) -> Void
+    @Event danger: (Int) -> Void
+    @Event ask: (Bool) -> Void
+    @Event choose: (Int) -> Void
+    @Event directory: (String) -> Void
+    @State folder: relaypdf::PickRequest
+    @State pick_failed: Bool = false
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, gap: 4, cross: .stretch)
+        QuotaControls(prefs: prefs, quota: quota, warn: { (i) => warn(i); }, danger: { (i) => danger(i); })
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        MediaOption(icon: lab::glyph_time(daylight), title: "每次询问保存时间", note: prefs.ask_retention ? "上传时确认" : "拖入直接上传", value: prefs.ask_retention,
+                    toggle: { (v) => ask(v); })
+        node {
+            layout(width: .fill, height: 38)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            Text(content: prefs.ask_retention ? "预选保存时间" : "默认保存时间", size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+            node { layout(grow: 1) }
+            SheetStrip(group: .retention, selected: prefs.retention, width: std::min(width-100.f,306.f),
+                       choose: { (i) => choose(i); })
+        }
+        node {
+            layout(width: .fill, height: 34)
+            linear(axis: .horizontal, gap: 8, cross: .center)
+            Text(content: "默认下载目录", size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+            node {
+                layout(grow: 1, min_width: 0)
+                Tooltip(text: prefs.download_directory, delay_ms: hover_delay_ms()) {
+                    Text(content: pick_failed ? "选择失败，请重试" : prefs.download_directory.empty() ? "每次询问" : prefs.download_directory,
+                         size: 13.f, color: pick_failed ? home_danger(daylight) : home_muted(daylight),
+                         max_lines: 1, wrap: .none, overflow: .ellipsis)
+                }
+            }
+            if (!prefs.download_directory.empty()) {
+                LabAction(icon: lab::glyph_reset(daylight), hint: "恢复每次询问", small: true, tilt: -45, lift: 0,
+                          on_click: { pick_failed=false; directory(""); })
+            }
+            LabAction(icon: lab::glyph_folder(daylight), title: "选择", small: true, selected: true, enabled: !folder.active(),
+                      on_click: { folder=relaypdf::pick_folder(prefs.download_directory); })
+            PdfFilePicker(request: folder, finish: { (result) =>
+                folder=relaypdf::PickRequest{};
+                pick_failed=result.failed;
+                if (!result.file.empty()) directory(relaypdf::folder_text(result));
+            })
+        }
+    }
+}
+
+// Only the visible program tab samples updater state. Checking manually
+// never commits or discards the settings draft.
+@View UpdateOptions {
+    @Context daylight: Bool = false
+    let active: Bool
+    let automatic: Bool
+    let unsaved: Bool
+    @Event toggle: (Bool) -> Void
+    @State revision: Int = 0
+    @State update: relay_update::View = relay_update::view(0)
+    node {
+        layout(width: .fill, height: 42)
+        linear(axis: .horizontal, cross: .center, gap: 9)
+        timer(enabled: active && lab::production, delay_ms: 500, restart: revision, on_timeout: {
+            ++revision;
+            update=relay_update::view(revision);
+        })
+        node {
+            layout(grow: 1, min_width: 0)
+            linear(axis: .vertical, cross: .stretch, gap: 1)
+            node {
+                layout(width: .fill)
+                linear(axis: .horizontal, cross: .center, gap: 7)
+                Text(content: "什么寄吧 "+update.current, size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+                if (update.progress>=0) {
+                    Text(content: std::to_string(update.progress)+"%", size: 12.f, weight: 600,
+                         color: home_accent(daylight), wrap: .none)
+                }
+            }
+            if (unsaved && !update.busy && !update.action.empty() && (update.available || !update.automatic)) {
+                Text(content: "请先点「完成」保存设置", size: 12.f, weight: 500, color: home_accent(daylight), wrap: .none)
+            } else {
+                Tooltip(text: update.notes.empty() ? update.status : update.status+"\n"+update.notes, delay_ms: hover_delay_ms()) {
+                    Text(content: update.status, size: 12.f, weight: 500, max_lines: 1, wrap: .none, overflow: .ellipsis,
+                         color: update.available ? home_accent(daylight) : home_muted(daylight))
+                }
+            }
+        }
+        if (!update.action.empty()) {
+            LabAction(icon: update.available ? lab::glyph_down(true) : update.automatic ? lab::glyph_reset(daylight) : lab::glyph_folder(daylight),
+                      title: update.action, selected: true, small: true, bright: update.available,
+                      hint: unsaved && (update.available || !update.automatic) ? "请先点「完成」保存设置" : "",
+                      enabled: active && !update.busy && !(unsaved && (update.available || !update.automatic)),
+                      lift: update.available ? 2.f : 0.f, tilt: update.automatic && !update.available ? -35.f : 0.f,
+                      on_click: {
+                          if (!active || !lab::production || update.busy || update.action.empty()) return;
+                          // Never run a newly available action under the preceding label.
+                          const auto latest=relay_update::view(revision);
+                          if (!latest.busy && latest.action==update.action && !(unsaved && (latest.available || !latest.automatic)))
+                              relay_update::activate();
+                          ++revision;
+                          update=relay_update::view(revision);
+                      })
+        }
+        if (update.automatic) {
+            Text(content: "自动检查更新", size: 14.f, weight: 500, color: home_ink(daylight), wrap: .none)
+            RelaySwitch(checked: automatic, focusable: active, speed_scale: lab_seconds(1000),
+                        on_change: { (v) => if (active) toggle(v); })
+        }
+    }
+}
+
+@View ProgramForm {
+    @Context daylight: Bool = false
+    let prefs: lab::Preferences
+    let width: Float
+    let reset: Bool
+    let active: Bool
+    let unsaved: Bool
+    @Event choose: (Int) -> Void
+    @Event choose_theme: (Int) -> Void
+    @Event background: (Bool) -> Void
+    @Event sound: (Bool) -> Void
+    @Event images: (Bool) -> Void
+    @Event frames: (Bool) -> Void
+    @Event auto_update: (Bool) -> Void
+    @Event restore: () -> Void
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: lab::production ? 2 : 4)
+        node {
+            layout(width: .fill, height: 38)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            Text(content: "界面主题", size: 14.0f, weight: 600, color: home_ink(daylight))
+            node { layout(grow: 1) }
+            SheetStrip(selected: prefs.theme, group: .theme, width: std::min(width-88.0f,264.0f), choose: { (i) => choose_theme(i); })
+        }
+        node {
+            layout(width: .fill, height: 38)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            Text(content: "全局动画", size: 14.0f, weight: 600, color: home_ink(daylight))
+            node { layout(grow: 1) }
+            SheetStrip(selected: prefs.motion, group: .motion, width: std::min(width-88.0f,264.0f), choose: { (i) => choose(i); })
+        }
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        MediaOption(icon: lab::glyph_sound(daylight), title: "播放声音", note: "传输完成时提示", value: prefs.sound, toggle: { (v) => sound(v); })
+        MediaOption(icon: lab::glyph_cover_wave(daylight), title: "允许后台播放", note: "退出播放器后继续播放音乐", value: prefs.background_music,
+                    toggle: { (v) => background(v); })
+        MediaOption(icon: lab::glyph_photo(daylight), title: "预览图片", note: "含音频封面", value: prefs.images, toggle: { (v) => images(v); })
+        MediaOption(icon: lab::glyph_frame(daylight), title: "预览视频首帧", note: "不会自动播放", value: prefs.video_frames, toggle: { (v) => frames(v); })
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        if (lab::production) {
+            UpdateOptions(active: active, automatic: prefs.auto_update, unsaved: unsaved,
+                          toggle: { (v) => auto_update(v); })
+        } else {
+            node {
+                layout(width: .fill, height: 32)
+                linear(axis: .horizontal, cross: .center)
+                Text(content: reset ? "完成后还原示例文件和剪切板" : "离线演示 · 不检查更新", size: 13.0f, color: home_muted(daylight))
+                node { layout(grow: 1) }
+                LabAction(icon: lab::glyph_reset(daylight), title: reset ? "撤销重置" : "重置示例", selected: true, small: true,
+                          tilt: -35, on_click: { restore(); })
+            }
+        }
+    }
+}
+
+@View RateField {
+    @Context daylight: Bool = false
+    let uploading: Bool
+    let width: Float
+    let value: String
+    @Event edit: (String) -> Void
+    node {
+        layout(width: width, height: 37)
+        linear(axis: .horizontal, gap: 5, cross: .center)
+        SvgGlyph(icon: uploading ? lab::glyph_up(daylight) : lab::glyph_down(daylight), size: 16.f)
+        Text(content: uploading ? "上传限速" : "下载限速", size: 14.f, weight: 500, color: home_ink(daylight), wrap: .none)
+        RelayTextField(width: width-82.f, value: value, placeholder: "不限速", input_kind: .digits, size: 14.f,
+                       select_on_focus: true, background_color: home_bg(daylight), text_color: home_ink(daylight),
+                       border_color: lab::rate_kib(value) < 0 ? home_danger(daylight) : home_rule(daylight),
+                       focus_color: lab::rate_kib(value) < 0 ? home_danger(daylight) : home_accent(daylight),
+                       placeholder_color: home_muted(daylight), caret_color: home_accent(daylight),
+                       on_change: { (v) => edit(v); })
+    }
+}
+
+@View TransferForm {
+    @Context daylight: Bool = false
+    let width: Float
+    let upload_rate: String
+    let download_rate: String
+    let parallel: Int
+    let speed_bits: Bool
+    let follow_proxy: Bool
+    let close_mode: Int
+    let notifications: Bool
+    @Event set_upload: (String) -> Void
+    @Event set_download: (String) -> Void
+    @Event resize_queue: (Int) -> Void
+    @Event show_bits: (Bool) -> Void
+    @Event set_proxy: (Bool) -> Void
+    @Event set_close: (Int) -> Void
+    @Event notify: (Bool) -> Void
+    @State focused: Bool = false
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, gap: 4, cross: .stretch)
+        Row(gap: 16) {
+            RateField(uploading: true, width: (width-16.f)*.5f, value: upload_rate, edit: { (v) => set_upload(v); })
+            RateField(uploading: false, width: (width-16.f)*.5f, value: download_rate, edit: { (v) => set_download(v); })
+        }
+        node {
+            layout(width: .fill, height: 34)
+            linear(axis: .horizontal, gap: 9, cross: .center)
+            SvgGlyph(icon: lab::glyph_tune(daylight), size: 18.f)
+            Text(content: "并行任务", size: 14.f, weight: 500, color: home_ink(daylight), wrap: .none)
+            Text(content: "合计 1–10 个", size: 12.f, color: home_muted(daylight), wrap: .none)
+            node { layout(grow: 1) }
+            node {
+                layout(width: 142, height: 32)
+                stack(h: .center, v: .center)
+                focus(on_state: { (f,v) => focused = f && v; })
+                border(color: focused ? indigo() : plain(), width: 2, radius: 9)
+                keyboard(text_input: false, on_key: { (ev) =>
+                    if (!ev.pressed || ev.modifiers != PointerModifiers::None) return false;
+                    if (ev.key == ::saya::Key::Left) { resize_queue(std::max(1,parallel-1)); return true; }
+                    if (ev.key == ::saya::Key::Right) { resize_queue(std::min(10,parallel+1)); return true; }
+                    return false;
+                })
+                ElasticRail(span: 134.f, value: (parallel-1)/9.f, tint: home_accent(daylight),
+                            grip: home_ink(daylight), track: rail_track(daylight),
+                            change: { (v) => resize_queue(1+int(9.f*v+.5f)); })
+            }
+            node {
+                layout(width: 38)
+                Text(content: std::to_string(parallel)+" 个", size: 14.f, weight: 600, color: home_accent(daylight), wrap: .none)
+            }
+        }
+        node {
+            layout(width: .fill, height: 38)
+            linear(axis: .horizontal, gap: 8, cross: .center)
+            Text(content: "速度显示", size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+            Text(content: "自动换算", size: 12.f, color: home_muted(daylight), wrap: .none)
+            node { layout(grow: 1) }
+            SheetStrip(group: .speed, selected: speed_bits ? 1 : 0, width: std::min(width-144.f,264.f),
+                       choose: { (i) => show_bits(i==1); })
+        }
+        MediaOption(icon: lab::glyph_world(daylight), title: "跟随系统代理", note: "本机共用，新请求生效，不影响 TUN",
+                    value: follow_proxy, toggle: { (v) => set_proxy(v); })
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        node {
+            layout(width: .fill, height: 38)
+            linear(axis: .horizontal, gap: 8, cross: .center)
+            Text(content: "关闭主窗口", size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+            node { layout(grow: 1) }
+            SheetStrip(group: .closing, selected: close_mode, width: std::min(width-88.f,330.f), choose: { (i) => set_close(i); })
+        }
+        MediaOption(icon: lab::glyph_bell(daylight), title: "允许托盘通知", note: "传输完成或最小化到托盘时提醒",
+                    value: notifications, toggle: { (v) => notify(v); })
+    }
+}
+
+@View SheetBody {
+    let direction: Int
+    @Content children
+    @State ready: Bool = !lab::animated()
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .center)
+        timer(enabled: !ready, on_timeout: { ready = true; })
+        transform(translate_x: ready ? 0.0f : direction * 14.0f)
+        layer(opacity: ready || direction == 0 ? 1.0f : 0.0f)
+        transition(translate_x: lab_ease(230,0), opacity: lab_ease(130,0))
+        children()
+    }
+}
+
+// The portal belongs to HomeFrame.content. The window anchor keeps the
+// foreground sharp and traps focus while the scene behind it scales.
+@View SettingsModal {
+    @Context daylight: Bool = false
+    let initial: lab::Preferences
+    let quota: lab::QuotaSnapshot = quota_snapshot(0)
+    let softness: Float
+    let start: Int
+    let width: Float
+    let closing: Bool
+    let operations_busy: Bool = false
+    let cleanup: lab::CleanupStatus = lab::CleanupStatus{}
+    @Event manage: (Int,Int) -> Void
+    @Event present: () -> Void
+    @Event cancel: () -> Void
+    @Event apply: (lab::Preferences,Bool) -> Void
+    @Event sign_out: () -> Void
+    @State draft: lab::Preferences
+    @State upload_rate: String = ""
+    @State download_rate: String = ""
+    @State close_base: Int = -1
+    @State tab: Int = 0
+    @State direction: Int = 0
+    @State ready: Bool = false
+    @State reset: Bool = false
+    @State failed: Bool = false
+    @State operation: Int = 0
+    @State task_direction: Int = 0
+    @State code: String = ""
+    @State submitting: Bool = false
+    @State confirming_cleanup: Bool = false
+    RelaySheet(width: width, height: 448, softness: softness, ready: ready, closing: closing,
+               blocked: submitting || confirming_cleanup || cleanup.phase==lab::CleanupStatus::loading || cleanup.phase==lab::CleanupStatus::running,
+               surface: daylight ? white_ink() : Color(0.113,0.138,0.226,0.99), outline: Color(0.52,0.58,0.75,0.34),
+               present: {
+                   draft = initial;
+                   upload_rate = initial.upload_kib ? std::to_string(initial.upload_kib) : "";
+                   download_rate = initial.download_kib ? std::to_string(initial.download_kib) : "";
+                   tab = start; ready = true; present();
+               }, cancel: {
+                   if (operation==3) {
+                       if (!confirming_cleanup && cleanup.phase!=lab::CleanupStatus::loading && cleanup.phase!=lab::CleanupStatus::running) {
+                           task_direction=-1; operation=0; manage(lab::leave_cleanup,0);
+                       }
+                   } else cancel();
+               }) {
+        node {
+            layout(width: .fill, height: .fill, pad_x: 20, pad_y: 16)
+            stack(h: .center, v: .center)
+            input(enabled: ready && !closing)
+            focus(tab_index: -1, request: ready ? 1 : 0)
+            for (task in std::array{operation}) key(task) {
+                SheetBody(direction: task_direction) {
+                    if (lab::production && task==3) {
+                        CleanupPanel(width: width-40, status: cleanup,
+                                     back: { task_direction=-1; operation=0; manage(lab::leave_cleanup,0); },
+                                     refresh: { manage(lab::scan_cleanup,0); },
+                                     submit: { (mask) => manage(lab::run_cleanup,mask); },
+                                     stop: { manage(lab::stop_cleanup,0); },
+                                     protect: { (v) => confirming_cleanup=v; })
+                    } else if (lab::production && task == 1) {
+                        PasswordResetForm(account: initial.account, blocked: operations_busy, closing: closing,
+                                          back: { task_direction = -1; operation = 0; },
+                                          submitting: { (v) => submitting = v; },
+                                          done: { sign_out(); })
+                    } else if (!lab::production && task != 0) {
+                        AccountActionForm(removing: task == 2, initial_code: code, back: { code.clear(); task_direction = -1; operation = 0; })
+                    } else {
+                        node {
+                            layout(width: .fill, height: .fill)
+                            linear(axis: .vertical, gap: 11, cross: .stretch)
+                            node {
+                                layout(width: .fill, height: 34)
+                                linear(axis: .horizontal, gap: 9, cross: .center)
+                                Text(content: "设置", size: 21.0f, color: home_ink(daylight), weight: 700)
+                                node { layout(grow: 1) }
+                                LabAction(icon: lab::glyph_close(daylight), hint: "关闭   Esc", selected: true, small: true, tilt: 28, lift: 0, on_click: { cancel(); })
+                            }
+                            SheetStrip(selected: ready ? tab : start, width: width-40, choose: { (i) => if (i != tab) { direction = i > tab ? 1 : -1; code.clear(); tab = i; } })
+                            node {
+                                layout(width: .fill, grow: 1, min_height: 0)
+                                stack(h: .start, v: .center)
+                                for (page in std::array{ready ? tab : start}) key(page) {
+                                    SheetBody(direction: direction) {
+                                        if (page == 0) {
+                                            AccountForm(prefs: draft, code: code, card_width: width, enabled: ready && !closing,
+                                                        sign_out: { sign_out(); }, rename: { (s) => draft.nickname = s; }, select: { (i) => draft.avatar = i; },
+                                                        publish_as: { (i) => draft.publish_identity = i; },
+                                                        identify: { (s) => code = s; }, operate: { (i) => task_direction = 1; operation = i; })
+                                        } else if (page == 1) {
+                                            StorageForm(prefs: draft, quota: quota, width: width-40,
+                                                        directory: { (path) => draft.download_directory=path; },
+                                                        warn: { (i) => draft.warn = i; }, danger: { (i) => draft.danger = i; },
+                                                        ask: { (v) => draft.ask_retention = v; }, choose: { (i) => draft.retention = i; })
+                                        } else if (page == 2) {
+                                            ProgramForm(prefs: draft, width: width-40, reset: reset, active: ready && !closing,
+                                                        unsaved: draft.has_changes(initial,close_base),
+                                                        choose: { (i) => draft.motion = i; }, auto_update: { (v) => draft.auto_update = v; },
+                                                        choose_theme: { (i) => draft.theme = i; }, background: { (v) => draft.background_music = v; },
+                                                        sound: { (v) => draft.sound = v; }, images: { (v) => draft.images = v; },
+                                                        frames: { (v) => draft.video_frames = v; }, restore: { reset = !reset; })
+                                        } else {
+                                            TransferForm(width: width-40, upload_rate: upload_rate, download_rate: download_rate,
+                                                         parallel: draft.parallel, speed_bits: draft.speed_bits, notifications: draft.tray_notifications,
+                                                         follow_proxy: draft.follow_system_proxy, set_proxy: { (v) => draft.follow_system_proxy = v; },
+                                                         close_mode: close_base == initial.close_mode ? draft.close_mode : initial.close_mode,
+                                                         set_upload: { (v) => upload_rate = v; draft.upload_kib = lab::rate_kib(v); },
+                                                         set_download: { (v) => download_rate = v; draft.download_kib = lab::rate_kib(v); },
+                                                         resize_queue: { (v) => draft.parallel = v; },
+                                                         show_bits: { (v) => draft.speed_bits = v; },
+                                                         set_close: { (i) => close_base = initial.close_mode; draft.close_mode = i; },
+                                                         notify: { (v) => draft.tray_notifications = v; })
+                                        }
+                                    }
+                                }
+                            }
+                            node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+                            node {
+                                layout(width: .fill, height: 40)
+                                linear(axis: .horizontal, gap: tab==1 ? 5 : 10, cross: .center)
+                                if (tab==1 && !failed && draft.valid_rates() && lab::valid_name(draft.nickname)) {
+                                    PreviewCacheButton()
+                                    if (lab::production) {
+                                        LabAction(icon: lab::glyph_trash(daylight), title: "一键清除", hint: "按上传保留期清除云端文件",
+                                                  small: true, danger: true, tilt: 12, enabled: !operations_busy && !closing,
+                                                  on_click: {
+                                                      if (operation==0) { task_direction=1; operation=3; manage(lab::scan_cleanup,0); }
+                                                  })
+                                    }
+                                } else {
+                                    Text(content: !draft.valid_rates() ? "传输限速数值过大" : failed ? "保存失败，请重试" : !lab::valid_name(draft.nickname) ? "请检查昵称" :
+                                                  tab == 3 ? "总限速 KiB/s，0 或留空不限速" : !lab::production && tab == 0 ? "识别码不会保存" : "仅保存在此设备",
+                                         size: 12.0f, color: failed || !draft.valid_rates() || !lab::valid_name(draft.nickname) ? home_danger(daylight) : home_muted(daylight))
+                                }
+                                node { layout(grow: 1) }
+                                LabAction(icon: lab::glyph_close(daylight), title: "取消", lift: 0, tilt: 24, on_click: { cancel(); })
+                                LabAction(icon: lab::glyph_check(true), title: "完成", bright: true, enabled: !closing && draft.valid_rates() && lab::valid_name(draft.nickname),
+                                          on_click: {
+                                              // An X prompt can remember a choice while this draft stays open.
+                                              if (close_base != initial.close_mode) draft.close_mode = initial.close_mode;
+                                              draft.nickname = lab::clean_name(draft.nickname);
+                                              if (lab::save_preferences(draft)) apply(draft,reset);
+                                              else failed = true;
+                                          })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

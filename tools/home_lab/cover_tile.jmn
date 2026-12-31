@@ -1,0 +1,68 @@
+import "std"
+import "controls.jmn"
+import "art.jmn"
+import cpp "live_art.h"
+import "../../ui/file_icon.jmn"
+import "../../ui/svg_icon.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+
+// Fixture durations are local. The server's File record has no duration field.
+func cover_duration(illustration: Int) -> String {
+    if (illustration == lab::movie_illustration) return "00:24";
+    if (illustration == lab::music_illustration) return lab::local_music ? "03:44" : "02:40";
+    return "";
+}
+
+@View CoverTile {
+    let id: Int
+    let size: Float
+    let show_covers: Bool
+    let art_token: String
+    let parked: Bool
+    let hot: Bool
+    let gesture: Int
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        paint(color: cover_tint(lab::file(id).type.kind))
+        if (lab::production) {
+            for (token in std::array{art_token}) key(token) {
+                LiveArt(id: id, token: token, initial: lab::opening_art(id,false,token),
+                        parked: parked, hot: hot, gesture: gesture, size: std::min(size*0.78f,122.0f))
+            }
+        } else if (show_covers && lab::file(id).type.thumbnail && lab::file(id).illustration >= 0) {
+            node {
+                layout(width: .fill, height: .fill)
+                image(source: lab::thumbnail(lab::file(id).illustration), fit: .cover, radius: 0)
+                transform(scale_x: hot ? 1.055f : 1.0f, scale_y: hot ? 1.055f : 1.0f)
+                transition(default_motion: TweenSpec::bezier(0.48,0.13f,0,0.24f,1))
+            }
+            node {
+                layout(width: .fill, height: .fill, pad: 9)
+                linear(axis: .horizontal, cross: .end)
+                node {
+                    layout(width: 32, height: 32)
+                    stack(h: .center, v: .center)
+                    paint(color: Color(0.03,0.045,0.10,0.64), radius: 9)
+                    FileTypeIcon(kind: lab::file(id).type.kind, size: 26.0f, trigger: gesture)
+                }
+                node { layout(grow: 1) }
+                if (!cover_duration(lab::file(id).illustration).empty()) {
+                    node {
+                        layout(height: 24, pad_x: 7)
+                        linear(axis: .horizontal, gap: 4, cross: .center)
+                        paint(color: Color(0.03,0.045,0.10,0.76), radius: 7)
+                        SvgGlyph(icon: lab::file(id).type.kind == station::FileKind::Video ?
+                                 lab::glyph_cover_play(false) : lab::glyph_cover_wave(false), size: 14.0f)
+                        Text(content: cover_duration(lab::file(id).illustration), family: "Consolas",
+                             size: 13.0f, weight: 600, color: white_ink(), wrap: .none)
+                    }
+                }
+            }
+        } else {
+            ArtPlaceholder(id: id, size: std::min(size*0.78f,122.0f), hot: hot, gesture: gesture)
+        }
+    }
+}

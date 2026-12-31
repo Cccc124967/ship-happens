@@ -1,0 +1,167 @@
+import "std"
+import cpp "album_cover.h"
+import cpp "vinyl.h"
+
+func sleeve_motion() -> SpringSpec { return SpringSpec{278.f,25.f,1.f}; }
+func sleeve_zoom(gliding: Bool) -> MotionSpec {
+    if (gliding) return TweenSpec::linear(0);
+    return sleeve_motion();
+}
+
+@View VinylRecord {
+    let art: album::Artwork
+    let side: Float
+    let angle: Float
+    node {
+        layout(width: side, height: side)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        shadow(color: Color(0.005,0.012,0.04,0.69), radius: side/2, blur: 28, offset_y: 16)
+        node {
+            layout(width: .fill, height: .fill)
+            // The groove reflections stay in the room's light as the label turns.
+            image(source: album::vinyl_disc(), fit: .contain, radius: 0)
+            transform(rotation_deg: 3.f*std::sin(angle*0.0174533f))
+        }
+        node {
+            layout(width: side*.337f, height: side*.337f)
+            stack(h: .center, v: .center)
+            transform(rotation_deg: angle)
+            clip(radius: side*.17f)
+            image(source: art.flat(), fit: .cover, radius: side*.17f)
+            border(color: Color(0.95,0.97,1,.45), width: 1.4f, radius: side*.17f)
+            node {
+                layout(width: side*.224f, height: side*.224f)
+                border(color: Color(1,1,1,.48), width: 1, radius: side*.112f)
+            }
+            node {
+                layout(width: side*.07f, height: side*.009f)
+                paint(color: Color(1,1,1,.88), radius: 2)
+                transform(translate_y: -side*.136f)
+            }
+        }
+        node {
+            layout(width: side*.041f, height: side*.041f)
+            paint(color: Color(.028,.032,.068,1), radius: side*.025f)
+            border(color: Color(.86,.89,1,.65), width: 1.5f, radius: side*.025f)
+        }
+    }
+}
+
+@View SleeveFace {
+    let art: album::Artwork
+    let side: Float
+    let style: Int
+    let tilt_x: Float
+    let tilt_y: Float
+    node {
+        layout(width: side, height: side)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        if (style == album::depth) {
+            node {
+                layout(width: side*.93f, height: side*.93f)
+                shadow(color: Color(0.006,0.01,0.04,.7), radius: side*.055f, blur: 42, offset_y: 20)
+                transform(translate_x: -tilt_x*side*.042f, translate_y: -tilt_y*side*.042f)
+            }
+            node {
+                layout(width: side*1.24f, height: side*1.24f)
+                // The perspective buffer has 12% transparent padding on every edge.
+                transform(translate_x: -side*.12f, translate_y: -side*.12f)
+                image(source: album::surface_image(art.surface()), fit: .contain, radius: 0)
+            }
+        } else {
+            node {
+                layout(width: side, height: side)
+                stack(h: .center, v: .center)
+                shadow(color: Color(.004,.01,.043,.64), radius: side*.055f, blur: 38, offset_y: 17)
+                image(source: art.flat(), fit: .cover, radius: side*.055f)
+                border(color: Color(.97,.98,1,.27), width: 1.15f, radius: side*.055f)
+                node {
+                    layout(width: side*.004f, height: side*.944f)
+                    transform(translate_x: -side*.466f)
+                    paint(color: Color(.04,.04,.06,.14f), radius: 1)
+                    layer(opacity: style == album::vinyl ? 1.f : 0.f)
+                    transition(opacity: TweenSpec::ease_out(.24f))
+                }
+            }
+        }
+    }
+}
+
+// 'side' is the front cover edge, not the space occupied by the opened record.
+// Reserve 1.8 × 1.2 sides. Size changes follow layout directly, only the
+// pose is animated. Pointer coordinates always come from the stationary host.
+@View AlbumCover {
+    let art: album::Artwork
+    let style: Int
+    let side: Float
+    let playing: Bool
+    let active: Bool = true
+    let reduced: Bool = false
+    @Event wake: () -> Void
+    @Event toggle: () -> Void
+    @State pose: album::LiveMotion
+    @State over: Bool = false
+    @State down: Bool = false
+    @State px: Float = 0.f
+    @State py: Float = 0.f
+    node {
+        layout(width: side*1.8f, height: side*1.20f)
+        stack(h: .center, v: .center)
+        hit_test(policy: active ? .passthrough : .none)
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: active && !reduced && pose.moving(style,playing,over,px,py),
+                  restart: pose.frame, delay_ms: 14,
+                  on_timeout: { pose.advance(art,style,playing,over,px,py); })
+        }
+        node {
+            layout(width: side, height: side)
+            stack(h: .center, v: .center)
+            hit_test(policy: .none)
+            transform(scale_x: down ? .965f : over ? 1.026f : 1.f,
+                      scale_y: down ? .965f : over ? 1.026f : 1.f,
+                      translate_y: over && style == album::suspended ? -side*.028f : 0.f)
+            transition(scale_x: sleeve_motion(), scale_y: sleeve_motion(), translate_y: sleeve_motion())
+            node {
+                layout(width: side, height: side)
+                stack(h: .center, v: .center)
+                transform(translate_x: side*1.07f*pose.spread(style,playing,reduced),
+                          scale_x: style == album::vinyl ? .95f : .78f, scale_y: style == album::vinyl ? .95f : .78f)
+                transition(scale_x: sleeve_motion(), scale_y: sleeve_motion(),
+                           opacity: TweenSpec::ease_out(.22f))
+                layer(opacity: style == album::vinyl ? 1.f : 0.f)
+                VinylRecord(art: art, side: side, angle: pose.degrees)
+            }
+            node {
+                layout(width: side, height: side)
+                stack(h: .center, v: .center)
+                transform(translate_x: -side*pose.spread(style,playing,reduced),
+                          scale_x: pose.scale(style,playing,reduced), scale_y: pose.scale(style,playing,reduced))
+                transition(scale_x: sleeve_zoom(pose.gliding(style)), scale_y: sleeve_zoom(pose.gliding(style)))
+                node {
+                    layout(width: side, height: side)
+                    stack(h: .center, v: .center)
+                    transform(translate_y: reduced ? 0.f : pose.lift()*side*.019f,
+                              rotation_deg: reduced ? 0.f : pose.breathe()*.85f)
+                    SleeveFace(art: art, side: side, style: style, tilt_x: pose.x.value, tilt_y: pose.y.value)
+                }
+            }
+        }
+        node {
+            layout(width: style == album::vinyl ? side*(playing ? 1.6f : 1.4f) : side, height: side)
+            hit_test(policy: active ? .opaque : .none)
+            cursor(style: .hand)
+            pointer(on_event: { (ev) =>
+                if (ev.phase == PointerPhase::Move || ev.phase == PointerPhase::Enter) {
+                    wake();
+                    px = album::axis(ev.local_position.x,side);
+                    py = album::axis(ev.local_position.y,side);
+                }
+            })
+            input(enabled: active, on_state: { (h,p) => over = h; down = p; },
+                  on_click: { toggle(); })
+        }
+    }
+}

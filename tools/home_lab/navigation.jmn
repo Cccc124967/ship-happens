@@ -1,0 +1,140 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "controls.jmn"
+import "account.jmn"
+import "categories.jmn"
+import "publishers.jmn"
+import "../../ui/svg_icon.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+import cpp "navigation_band.h"
+
+func nav_symbol(index: Int, daylight: Bool) -> station::SvgIcon {
+    switch (index) {
+    case lab::all_files: return lab::glyph_files(daylight);
+    case lab::favorites: return lab::glyph_star(daylight);
+    case lab::expiring: return lab::glyph_time(daylight);
+    case lab::links: return lab::glyph_link(daylight);
+    case lab::published: return lab::glyph_world(daylight);
+    case lab::clips: return lab::glyph_inbox(daylight);
+    default: return lab::glyph_folder(daylight);
+    }
+}
+
+@View AreaChoice {
+    @Context daylight: Bool = false
+    let index: Int
+    let count: Int
+    let selected: Bool
+    let row_height: Float
+    @State over: Bool = false
+    @State ring: Bool = false
+    @Event choose: () -> Void
+    node {
+        layout(width: .fill, height: row_height, pad_left: lab::subfolder(index) ? 26 : 12, pad_right: 12)
+        linear(axis: .horizontal, gap: 10, cross: .center)
+        paint(color: selected ? (daylight ? home_selection(true) : Color(0.74,0.98,0.54,0.105)) : over ? home_rule(daylight) : plain(), radius: 11)
+        border(color: ring ? home_accent(daylight) : plain(), width: 1, radius: 11)
+        transition(background_color: TweenSpec::ease_out(0.16))
+        focus(on_state: { (f,v) => ring = f && v; })
+        cursor(style: .hand)
+        input(on_state: { (h,p) => over = h; }, on_click: { choose(); })
+        SvgGlyph(icon: nav_symbol(index,daylight), size: 18.0f)
+        node {
+            layout(grow: 1, min_width: 0)
+            Tooltip(text: lab::directory_path(index), delay_ms: hover_delay_ms()) {
+                Text(content: lab::area_title(index), overflow: .ellipsis, max_lines: 1, size: 14.0f, weight: selected ? 700 : 500, wrap: .none,
+                 color: selected ? home_accent(daylight) : over ? home_ink(daylight) : daylight ? quiet_ink() : Color(0.78,0.81,0.90,1))
+            }
+        }
+        if (index <= lab::expiring || index == lab::links) {
+            Text(content: std::to_string(count), color: index == lab::expiring && count ? home_warning(daylight) : selected ? home_accent(daylight) : home_muted(daylight), size: 12.0f)
+        }
+    }
+}
+
+// The entire menu fits in the 261-DIP content area of the smallest window.
+@View AreaMenu {
+    @Context daylight: Bool = false
+    let current: Int
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: 8)
+        for (start in std::array{0,3,6}) key(start) {
+            node {
+                layout(width: .fill, height: 42)
+                linear(axis: .horizontal, cross: .center, gap: 6)
+                for (col in std::array{0,1,2}) key(col) {
+                    node {
+                        layout(grow: 1, min_width: 0, height: .fill)
+                        stack(h: .center, v: .center)
+                        LabAction(icon: nav_symbol(start+col,daylight), title: lab::area_title(start+col), small: true,
+                                  selected: current == start+col, on_click: { choose(start+col); })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Keep the total scroll extent, but only mount icons, labels and hover
+// timers for the visible slice. Keys stay tied to the directory identity.
+@View NavigationRows {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let band: lab::NavigationBand
+    @Event select_area: (Int) -> Void
+    node {
+        layout(width: .fill, height: band.extent, pad_top: band.top)
+        linear(axis: .vertical, gap: band.gap, cross: .stretch)
+        for (place in data.places) key(place) slice(band.first,band.end) {
+            if (band.separator > 0 && (place == lab::root_dir || place == lab::links)) {
+                node {
+                    layout(width: .fill, height: band.separator, pad_x: 12)
+                    stack(h: .center, v: .center)
+                    node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+                }
+            }
+            AreaChoice(index: place, count: place <= lab::expiring || place == lab::links ? data.amount(place) : 0,
+                       selected: place == data.area, row_height: band.row, choose: { select_area(place); })
+        }
+    }
+}
+
+@View NavigationList {
+    let data: lab::Library
+    let dense: Bool
+    let popup: Bool = false
+    let height: Length = .auto
+    @Event select_area: (Int) -> Void
+    @State metrics: ScrollMetrics
+    ScrollView(width: .fill, height: height, grow: popup ? 0 : 1, show_bars: popup,
+               on_metrics: { (m) => metrics = m; }) {
+        NavigationRows(data: data, band: lab::navigation_band(int(data.places.size()),metrics.y,metrics.viewport_height,dense,popup),
+                       select_area: { (area) => select_area(area); })
+    }
+}
+
+@View Navigator {
+    let data: lab::Library
+    let height: Float
+    @Event act: (Int,Int) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch)
+        if (data.in_public) {
+            PublisherList(data: data, height: height-62.f, choose: { (i) => act(lab::select_publisher,i); })
+        } else if (lab::production) {
+            CategoryList(height: height-62.f, active: data.area, version: data.tag_revision,
+                         aim_y: data.tag_aim, dropping: orgcat::target_at(data.tag_aim,data.tag_revision),
+                         select_area: { (i) => act(lab::go,i); }, edit: { (a,i) => act(a,i); },
+                         changed: { act(lab::tag_order,0); },
+                         scrolled: { if (data.tag_aim>=0) act(lab::tag_scrolled,0); },
+                         browse: { act(lab::panel,lab::navigation); })
+        } else {
+            NavigationList(data: data, dense: height < 530, select_area: { (area) => act(lab::go,area); })
+        }
+        AccountDock(quota: quota_snapshot(data.quota_epoch), prefs: data.prefs, open: { (tab) => act(lab::settings_tab,tab); })
+    }
+}

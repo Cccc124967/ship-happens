@@ -1,0 +1,26 @@
+import "std"
+import "music/music_player.jmn"
+import "pdf/overlay.jmn"
+import cpp "music_source.h"
+import cpp "playback_session.h"
+import cpp "reader.h"
+import cpp "pdf_source.h"
+
+// Keep the file list mounted, then release the viewer after its exit motion.
+@View FileViewer {
+    let song: music::Source
+    let pdf: relaypdf::Source
+    let background_music: Bool
+    @Event minimize: (rehearsal::Playback) -> Void
+    let reduced: Bool = false
+    @Event expand: (Float) -> Void
+    @Event closed: () -> Void
+    for (kind in std::array{!pdf.empty() ? 2 : !song.empty() ? 1 : 0}) key(kind) {
+        if (kind==2) {
+            PdfOverlay(file: pdf, reduced: reduced, expand: { (v) => expand(v); }, closed: { closed(); })
+        } else if (kind==1) {
+            MusicOverlay(source: song, background_music: background_music, minimize: { (p) => minimize(p); },
+                         expand: { (v) => expand(v); }, closed: { closed(); })
+        }
+    }
+}

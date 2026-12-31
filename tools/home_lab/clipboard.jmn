@@ -1,0 +1,204 @@
+import "std"
+import "editor.jmn"
+import "../../ui/virtual_list.jmn"
+import "controls.jmn"
+import "sheet_strip.jmn"
+import "../../ui/station_style.jmn"
+import cpp "clip_model.h"
+import cpp "<array>"
+
+@View ClipConfirmation {
+    @Context daylight: Bool = false
+    let retention: Int
+    @Event act: (Int,Int) -> Void
+    @State choice: Int = -1
+    Column(width: .fill, gap: 12) {
+        node {
+            layout(width: .fill, height: 38)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            Text(content: "保存时间", size: 14.f, weight: 600, color: home_ink(daylight), wrap: .none)
+            node { layout(grow: 1) }
+            SheetStrip(group: .retention, width: 296.f, selected: choice < 0 ? retention : choice,
+                       choose: { (i) => choice=i; })
+        }
+        Text(content: "只对本条记录生效，主页的保存时间保持不变。", size: 13.f, color: home_muted(daylight))
+        Row(gap: 8) {
+            LabAction(icon: lab::clip_send_icon(), title: "确认发送", small: true, bright: true,
+                      on_click: { act(lab::send_clip,choice < 0 ? retention : choice); })
+            LabAction(icon: lab::glyph_back(daylight), title: "取消", small: true, on_click: { act(lab::panel,lab::none); })
+        }
+    }
+}
+
+@View ClipComposer {
+    @Context daylight: Bool = false
+    let compact: Bool
+    let short_view: Bool
+    let draft: String
+    let busy: Bool
+    let posting: Bool
+    @Event edit: (String) -> Void
+    @Event post: (String) -> Void
+    @State editing: Bool = false
+    node {
+        layout(width: .fill, pad_x: short_view ? 8 : 12, pad_y: short_view ? 6 : 12)
+        linear(axis: .vertical, gap: short_view ? 2 : 8, cross: .stretch)
+        paint(color: home_surface(daylight), radius: 16)
+        border(color: editing ? Color(0.68,0.89,0.55,0.7) : home_rule(daylight), width: 1, radius: 16)
+        RelayTextArea(value: draft, height: short_view ? 38 : 62, size: 15.0f,
+                 placeholder: "输入或粘贴一段文字…", text_color: home_ink(daylight), placeholder_color: home_muted(daylight),
+                 caret_color: home_accent(daylight), background_color: plain(), border_color: plain(), focus_color: plain(),
+                 submit_on_cmd_enter: true, on_focus: { editing = true; }, on_blur: { editing = false; },
+                 on_change: { (v) => edit(v); },
+                 on_submit: { (v) => if (!busy && lab::can_send_clip(v)) post(v); })
+        node {
+            layout(width: .fill, pad_left: 9)
+            linear(axis: .horizontal, cross: .center, gap: 12)
+            Text(content: lab::clip_status(draft), size: 12.0f, wrap: .none,
+                 color: !draft.empty() && !lab::can_send_clip(draft) ? home_danger(daylight) : home_muted(daylight))
+            node { layout(grow: 1) }
+            if (!compact) {
+                Text(content: "Ctrl + Enter", size: 12.0f, color: home_muted(daylight), wrap: .none)
+            }
+            LabAction(icon: lab::clip_send_icon(), title: posting ? "发送中" : "发送",
+                      hint: lab::clip_sync ? "发送到共享剪贴板" : "仅在本次演示中保存",
+                      small: short_view, bright: true, enabled: !busy && lab::can_send_clip(draft),
+                      on_click: { post(draft); })
+        }
+    }
+}
+
+@View ClipRow {
+    @Context daylight: Bool = false
+    let item: lab::ClipItem
+    let compact: Bool
+    let fresh: Bool
+    let busy: Bool
+    @Event remove: () -> Void
+    @Event measure: (Float,Float) -> Void
+    @State over: Bool = false
+    @State ready: Bool = false
+    @State result: Int = 0
+    @State visit: Int = 0
+    @State confirming: Bool = false
+    node {
+        layout(width: .fill, pad_x: compact ? 10 : 19, pad_y: compact ? 10 : 16,
+               on_resize: { (w,h) => measure(w,h); })
+        linear(axis: .horizontal, cross: .start, gap: compact ? 4 : 12)
+        paint(color: over ? home_hover(daylight) : home_surface(daylight), radius: 14)
+        hover_within(on_change: { (h) => over = h; })
+        timer(enabled: fresh && !ready, on_timeout: { ready = true; })
+        transform(translate_y: !fresh || ready ? 0.0f : -9.0f)
+        layer(opacity: !fresh || ready ? 1.0f : 0.0f)
+        transition(default_motion: lab_motion(), background_color: TweenSpec::ease_out(0.15))
+        node {
+            layout(grow: 1, min_width: 0, pad_left: compact ? 4 : 0)
+            linear(axis: .vertical, gap: 6, cross: .stretch)
+            timer(enabled: result != 0, delay_ms: 1600, restart: visit, on_timeout: { result = 0; })
+            Row(gap: 10) {
+                Text(content: result == 0 ? item.when : result > 0 ? "已复制" : "复制失败", size: 12.f, wrap: .none,
+                     color: result == 0 ? home_muted(daylight) : result > 0 ? home_accent(daylight) : home_danger(daylight))
+                Text(content: item.lifetime, size: 12.f, color: home_muted(daylight), wrap: .none)
+            }
+            Text(content: item.text, size: 15.0f, color: home_ink(daylight), wrap: .word, overflow: .clip)
+        }
+        LabAction(icon: result > 0 ? lab::glyph_check(daylight) : lab::glyph_copy(daylight), small: true,
+                  title: compact ? "" : "复制", hint: "复制到系统剪贴板", tilt: -9, selected: result > 0,
+                  enabled: !item.expired(), on_click: {
+                      if (item.expired()) return;
+                      result = window.set_clipboard_text(item.text) ? 1 : -1;
+                      ++visit;
+                  })
+        node {
+            timer(enabled: confirming, delay_ms: 4000, on_timeout: { confirming = false; })
+            LabAction(icon: lab::glyph_trash(daylight), title: confirming ? "确认删除" : "",
+                      hint: confirming ? "再次点击即可删除" : "移除这条记录", enabled: !busy && !item.expired(),
+                      small: true, quiet: !over && !confirming, danger: confirming, tilt: 15,
+                      on_click: {
+                          if (!lab::clip_sync || confirming) { confirming = false; remove(); }
+                          else confirming = true;
+                      })
+        }
+    }
+}
+
+@View ClipBoardPage {
+    @Context daylight: Bool = false
+    let width: Float
+    let height: Float
+    let active: Bool = true
+    let ask: Bool = false
+    let retention: Int = int(station::UploadRetention::Month)
+    let choosing: Bool = false
+    let answer: Int = -1
+    let answer_id: Int = 0
+    @Event confirm: () -> Void
+    @State clips: lab::ClipHistory
+    @State sizes: relay::MeasuredRows = relay::MeasuredRows(80.f,8.f)
+    @State first: Int = 0
+    @State last: Int = 0
+    @State tick: Int = 0
+    @State clock_tick: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: height < 300 ? 8 : 14)
+        timer(enabled: active, on_timeout: { clips.expire(std::ref(sizes)); clips.refresh(); })
+        node {
+            layout(width: 0, height: 0, overlay: true)
+            timer(enabled: active && clips.next_expiry>0, restart: clock_tick, delay_ms: 1000,
+                  on_timeout: { ++clock_tick; clips.expire(std::ref(sizes)); })
+        }
+        node {
+            layout(width: 0, height: 0, overlay: true)
+            timer(enabled: !choosing && !clips.pending.empty(), restart: answer_id,
+                  on_timeout: { clips.resolve(answer_id,answer,std::ref(sizes)); })
+        }
+        node {
+            layout(width: 0, height: 0, overlay: true)
+            timer(enabled: !clips.fresh.empty(), restart: clips.revision, delay_ms: lab::duration(320),
+                  on_timeout: { clips.fresh.clear(); })
+        }
+        ClipComposer(compact: width < 540, short_view: height < 350, draft: clips.draft,
+                     busy: clips.busy() || !clips.pending.empty(), posting: clips.posting(), edit: { (v) => clips.draft = v; },
+                     post: { (v) => if (active && clips.request(v,ask,retention,answer_id,std::ref(sizes))) confirm(); })
+        node {
+            layout(width: .fill, pad_x: 4)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            Text(content: std::to_string(clips.items.size()) + " 条记录", size: 13.0f, weight: 600, color: home_ink(daylight))
+            timer(enabled: clips.busy(), delay_ms: 48, restart: tick,
+                  on_timeout: { ++tick; clips.poll(std::ref(sizes)); })
+            node {
+                layout(grow: 1, min_width: 0)
+                stack(h: .end, v: .center)
+                Text(content: clips.status(), size: 12.0f, color: clips.error.empty() ? home_muted(daylight) : home_danger(daylight),
+                     wrap: .word, max_lines: 2, overflow: .ellipsis)
+            }
+            if (lab::clip_sync) {
+                LabAction(icon: lab::glyph_reset(daylight), hint: "刷新共享剪贴板", enabled: !clips.busy(),
+                          small: true, tilt: -35, on_click: { clips.refresh(); })
+            }
+        }
+        if (clips.items.empty()) {
+            node {
+                layout(width: .fill, grow: 1)
+                stack(h: .center, v: .center)
+                Text(content: clips.busy() ? "正在同步…" : clips.error.empty() ? "还没有记录，试着发送一段文字吧" :
+                              clips.draft.empty() ? "点击刷新重试" : "草稿已保留", size: 14.0f, color: home_muted(daylight))
+            }
+        } else {
+            // A post returns to the latest item. Deleting keeps the current scroll position.
+            for (revision in std::array{clips.revision}) key(revision) {
+                RelayVirtualList(count: int(clips.items.size()), row_height: sizes.estimate, gap: sizes.gap, elastic: true, measured: sizes,
+                                 on_viewport: { (y,h) => sizes.observe(y,h); },
+                                 on_slice: { (a,b) => first=a; last=b; }) {
+                    for (item in clips.items) key(item.id) slice(first,active ? last : 0) {
+                        ClipRow(item: item, compact: width < 540 || height < 350,
+                                fresh: revision > 0 && item.id == clips.fresh, busy: clips.busy(),
+                                measure: { (w,h) => sizes.measure_row(clips.items,item.id,first,last,w,h); },
+                                remove: { clips.remove(item.id,std::ref(sizes)); })
+                    }
+                }
+            }
+        }
+    }
+}

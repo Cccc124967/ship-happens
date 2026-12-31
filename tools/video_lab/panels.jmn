@@ -1,0 +1,244 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "caption_settings.jmn"
+import "audio_settings.jmn"
+import "picture_settings.jmn"
+import cpp "console_settings.h"
+import cpp "captions.h"
+import "../../ui/station_style.jmn"
+import "../../ui/relay_switch.jmn"
+import "controls.jmn"
+import cpp "player.h"
+
+// The pointer targets are live immediately. Only the labels stagger in.
+@View RateOption {
+    let quarter: Int
+    let selected: Bool
+    let compact: Bool
+    let closing: Bool
+    @Event pick: (Float) -> Void
+    @State shown: Bool = false
+    @State hover: Bool = false
+    @State pressed: Bool = false
+    node {
+        layout(width: .fill, height: compact ? 29 : 34, pad_x: 11)
+        stack(h: .center, v: .center)
+        paint(color: selected ? Color(0.18,0.25,0.25,1) : hover ? panel_hover() : pearl(0.0f), radius: 10)
+        transition(background_color: TweenSpec::ease_out(0.12f))
+        cursor(style: .hand)
+        input(on_state: { (h,p) => hover = h; pressed = p; }, on_click: { pick(quarter*0.25f); })
+        timer(enabled: !shown && !closing, delay_ms: (8-quarter)*item_stagger_ms(), on_timeout: { shown = true; })
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .horizontal, gap: 7, cross: .center)
+            hit_test(policy: .none)
+            layer(opacity: shown || hover ? 1.0f : 0.0f)
+            transform(translate_y: shown || hover ? 0 : 6, scale_x: pressed ? 0.94f : 1.0f, scale_y: pressed ? 0.94f : 1.0f)
+            transition(translate_y: SpringSpec::snappy(), opacity: TweenSpec::ease_out(0.12f), scale_x: SpringSpec::snappy(), scale_y: SpringSpec::snappy())
+            Text(content: cine::multiplier(quarter*0.25f), size: 14.0f, weight: 600, color: selected ? signal() : white_ink())
+            if (quarter == 4) {
+                Text(content: "正常", size: 12.0f, color: selected ? signal() : panel_muted())
+            }
+            node { layout(grow: 1) }
+            if (selected) {
+                Image(source: cine::glyph(cine::check), width: 18, height: 18, fit: .contain, tint: signal(), radius: 0.0f)
+            }
+        }
+    }
+}
+
+@View RateMenu {
+    let rate: Float
+    let compact: Bool
+    let closing: Bool
+    @Event pick: (Float) -> Void
+    PlayerSurface(width: 146, height: compact ? 215 : 250, radius: 16) {
+        node {
+            layout(width: .fill, height: .fill, pad: 6)
+            linear(axis: .vertical, cross: .stretch)
+            for (q in std::array{2,3,4,5,6,7,8}) key(q) {
+                RateOption(quarter: q, selected: std::abs(rate-q*0.25f)<0.01f, compact: compact, closing: closing,
+                           pick: { (v) => pick(v); })
+            }
+        }
+    }
+}
+
+@View FrameButton {
+    let forward: Bool
+    @Event step: () -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    @State action: Int = 0
+    node {
+        layout(width: 87, height: 34)
+        linear(axis: .horizontal, main: .center, cross: .center, gap: 5)
+        paint(color: over ? panel_hover() : pearl(0.07f), radius: 10)
+        transform(scale_x: held ? 0.92f : 1.0f, scale_y: held ? 0.92f : 1.0f)
+        transition(default_motion: SpringSpec::snappy(), background_color: TweenSpec::ease_out(0.11f))
+        cursor(style: .hand)
+        input(on_state: { (h,p) => if (h && !over) ++action; over = h; held = p; }, on_click: { step(); })
+        if (!forward) { PlayerGlyph(id: cine::previous_frame, inverse: false, size: 16, action: action) }
+        Text(content: forward ? "下一帧" : "上一帧", size: 13.0f, weight: 600, color: white_ink())
+        if (forward) { PlayerGlyph(id: cine::next_frame, inverse: false, size: 16, action: action) }
+    }
+}
+
+@View Endpoint {
+    let start: Bool
+    let time: Float
+    let enabled: Bool
+    @Event set_point: () -> Void
+    @State over: Bool = false
+    @State down: Bool = false
+    Tooltip(text: enabled ? (start ? "用当前位置设置起点" : "用当前位置设置终点") :
+                  start ? "起点要早于终点" : "先设置 A，再定位到 A 之后", delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: 144, height: 36, pad_x: 10)
+            linear(axis: .horizontal, gap: 11, cross: .center)
+            paint(color: enabled && over ? panel_hover() : midnight(), radius: 10)
+            border(color: pearl(0.09f), width: 1, radius: 10)
+            transform(scale_x: down ? 0.95f : 1.0f, scale_y: down ? 0.95f : 1.0f)
+            transition(default_motion: SpringSpec::snappy(), background_color: TweenSpec::ease_out(0.12f))
+            cursor(style: enabled ? .hand : .arrow)
+            input(on_state: { (h,p) => over = h; down = enabled && p; }, on_click: { if (enabled) set_point(); })
+            node {
+                layout(width: 21, height: 21)
+                stack(h: .center, v: .center)
+                paint(color: time >= 0 ? signal() : panel_hover(), radius: 6)
+                Text(content: start ? "A" : "B", color: time >= 0 ? midnight() : white_ink(), size: 12.0f, weight: 700)
+            }
+            if (time < 0) {
+                Text(content: start ? "设为起点" : "设为终点", color: enabled ? white_ink() : panel_muted(), size: 13.0f)
+            } else {
+                node { text(content: cine::stamp(time,true), color: white_ink(), family: "Consolas", size: 13.0f, weight: 600) }
+            }
+        }
+    }
+}
+
+@View PlaybackSettings {
+    let s: cine::State
+    let compact: Bool
+    @Event send: (Int,Float) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, gap: compact ? 5 : 12, main: .center, cross: .stretch)
+        node {
+            layout(height: 34)
+            linear(axis: .horizontal, cross: .center)
+            FrameButton(forward: false, step: { send(cine::step,-1); })
+            node {
+                layout(grow: 1)
+                stack(h: .center, v: .center)
+                Timecode(time: float(s.position), precise: true, accent: true)
+            }
+            FrameButton(forward: true, step: { send(cine::step,1); })
+        }
+        node {
+            layout(height: 28)
+            linear(axis: .horizontal, gap: 10, cross: .center)
+            Text(content: "区间循环", size: 14.0f, weight: 500, color: white_ink())
+            if (s.mark_a >= 0) {
+                Text(content: s.mark_b < 0 ? "等待终点" : "循环中", color: signal(), size: 12.0f)
+            }
+            node { layout(grow: 1) }
+            if (s.mark_b >= 0) { Text(content: "A ↔ B", color: panel_muted(), size: 12.f) }
+        }
+        node {
+            layout(height: 36)
+            linear(axis: .horizontal, gap: 10, cross: .center)
+            Endpoint(start: true, time: float(s.mark_a), enabled: s.duration > 0 && (s.mark_b < 0 || s.position < s.mark_b),
+                     set_point: { send(cine::set_a,0); })
+            Endpoint(start: false, time: float(s.mark_b), enabled: s.duration > 0 && s.mark_a >= 0 && s.position > s.mark_a,
+                     set_point: { send(cine::set_b,0); })
+        }
+        node {
+            layout(height: 32)
+            linear(axis: .horizontal, gap: 6, cross: .center)
+            RelaySwitch(checked: s.loop, label: "整片循环", compact: true, focusable: false,
+                        on_change: { (v) => if (v != s.loop) send(cine::repeat,0); })
+            node { layout(grow: 1) }
+            if (s.audio) {
+                VolumeBar(s: s, send: { (a,v) => send(a,v); })
+            } else {
+                Text(content: "无可用音轨", size: 12.0f, color: panel_muted())
+            }
+        }
+    }
+}
+
+@View AdvancedControls {
+    let s: cine::State
+    let compact: Bool
+    let prefs: cine::ConsolePrefs
+    @Event send: (Int,Float) -> Void
+    @Event close: () -> Void
+    node {
+        layout(width: console_width(), height: console_height(compact))
+        stack(h: .center, v: .center)
+        hit_test(policy: .opaque)
+        PlayerBackdrop(radius: 20, concealed: prefs.focused != 0)
+        node {
+            layout(width: .fill, height: .fill, pad_x: 14, pad_y: compact ? 9 : 14)
+            linear(axis: .vertical, gap: compact ? 5 : 12, cross: .stretch)
+            // Clip page slides at the shell, leaving the inner gutter free
+            // for the volume handle and switch to stretch past their rows.
+            clip(radius: 20)
+            node {
+                layout(height: 38)
+                linear(axis: .horizontal, gap: 3, cross: .center)
+                hit_test(policy: prefs.focused ? .none : .passthrough)
+                layer(opacity: prefs.focused ? 0.f : 1.f)
+                transition(opacity: console_fade())
+                PanelTabs(page: prefs.page, select: { (i) => send(cine::choose_page,float(i)); })
+                Tool(id: cine::clear, span: 26, size: 17,
+                     enabled: prefs.page == cine::audio_page ? s.audio && !s.audio_busy : prefs.page != cine::playback_page || s.mark_a >= 0,
+                     hint: prefs.page == cine::playback_page ? "清除区间" : prefs.page == cine::caption_page ? "恢复默认字幕样式" :
+                           prefs.page == cine::audio_page ? "重置音频并静音" : "恢复默认画面",
+                     click: { send(prefs.page == cine::playback_page ? int(cine::clear_range) :
+                            prefs.page == cine::caption_page ? int(cine::reset_caption_style) :
+                            prefs.page == cine::audio_page ? int(cine::reset_audio) : int(cine::reset_picture),0); })
+                Tool(id: cine::close_window, span: 26, size: 16, hint: "收起控制台   Esc", click: { close(); })
+            }
+            node {
+                layout(width: 306, height: compact ? 157 : 188)
+                stack(h: .center, v: .center)
+                for (page in std::array{prefs.page}) key(page) {
+                    ConsolePage(s: s, compact: compact, prefs: prefs, send: { (a,v) => send(a,v); })
+                }
+            }
+        }
+    }
+}
+
+@View ConsolePage {
+    let s: cine::State
+    let compact: Bool
+    let prefs: cine::ConsolePrefs
+    @Event send: (Int,Float) -> Void
+    @State entered: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: !entered, on_timeout: { entered = true; })
+        layer(opacity: entered ? 1.0f : 0.15f)
+        transform(translate_x: entered ? 0 : prefs.direction*17)
+        transition(translate_x: console_page_motion(), opacity: console_page_motion())
+        if (prefs.page == cine::audio_page) {
+            AudioSettings(s: s, compact: compact, send: { (a,v) => send(a,v); })
+        } else if (prefs.page == cine::picture_page) {
+            PictureSettings(prefs: prefs, compact: compact, send: { (a,v) => send(a,v); })
+        } else {
+            node {
+                layout(width: 298, height: .fill)
+                stack(h: .center, v: .center)
+                if (prefs.page == cine::playback_page) {
+                    PlaybackSettings(s: s, compact: compact, send: { (a,v) => send(a,v); })
+                } else {
+                    CaptionSettings(s: s, compact: compact, prefs: prefs.captions, send: { (a,v) => send(a,v); })
+                }
+            }
+        }
+    }
+}

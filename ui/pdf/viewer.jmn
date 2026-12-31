@@ -1,0 +1,395 @@
+import "std"
+import cpp "window_chrome.h"
+import "password_lock.jmn"
+import "file_picker.jmn"
+import "ink_palette.jmn"
+import "../station_style.jmn"
+import "../motion_style.jmn"
+import "../modal_sheet.jmn"
+import cpp "<array>"
+import "../window_chrome.jmn"
+import cpp "reader.h"
+import cpp "wheel.h"
+
+func pdf_panel() -> Color { return Color(.105,.13,.225,1); }
+func pdf_quiet() -> Color { return Color(.64,.69,.79,1); }
+
+@View PdfButton {
+    let glyph: Int
+    let label: String = ""
+    let hint: String
+    let fixed: Bool = false
+    let chosen: Bool = false
+    let enabled: Bool = true
+    @Event tap: () -> Void
+    @State hot: Bool = false
+    @State held: Bool = false
+    @State phase: Int = 0
+    Tooltip(text: hint, delay_ms: hover_delay_ms()) {
+        node {
+            layout(height: 36, min_width: fixed && !label.empty() ? 76 : 36, pad_x: label.empty() ? 8 : 10)
+            linear(axis: .horizontal, gap: 6, cross: .center, main: .center)
+            paint(color: chosen ? signal() : hot ? Color(.177,.223,.343,1) : Color(0,0,0,0), radius: 10)
+            cursor(style: enabled ? .hand : .arrow)
+            layer(opacity: enabled ? 1.f : .38f)
+            input(enabled: enabled, on_state: { (h,p) =>
+                if (h && !hot) phase=1;
+                hot=h; held=p;
+            }, on_click: { if (enabled) tap(); })
+            transition(background_color: TweenSpec::ease_out(.14f))
+            timer(enabled: phase>0, restart: phase, delay_ms: phase==1 ? 80 : phase==2 ? 160 : 240,
+                  on_timeout: { phase=phase==3 ? 0 : phase+1; })
+            node {
+                layout(width: 19, height: 19)
+                image(source: relaypdf::glyph(glyph,chosen), fit: .contain)
+                hit_test(policy: .none)
+                transform(scale_x: held ? .87f : phase==1 ? .91f : phase==2 ? 1.12f : 1.f,
+                          scale_y: held ? .87f : phase==1 ? .91f : phase==2 ? 1.12f : 1.f,
+                          translate_y: phase==2 ? (glyph==relaypdf::next ? 1.5f : -1.5f) : 0.f)
+                transition(default_motion: TweenSpec::bezier(phase==1 ? .08 : phase==2 ? .16 : .24,.2f,0,.18f,1))
+            }
+            if (!label.empty()) { Text(content: label, size: 14.f, weight: 600, color: chosen ? midnight() : white_ink()) }
+        }
+    }
+}
+
+// Native wheel callbacks are scoped to this mount, just like JMN pointer events.
+@View PdfWheelInput {
+    @Event deliver: (relaypdf::Wheel) -> Void
+    let crosshair: Bool
+    @State applied: Bool = false
+    @State listener: relaypdf::WheelLink
+    node {
+        layout(width: 0, height: 0)
+        hit_test(policy: .none)
+        timer(enabled: !listener || crosshair!=applied, on_timeout: {
+            if(!listener)listener=relaypdf::listen(window,::jmn::dsl_runtime::bind_view_callback(*this,[this](relaypdf::Wheel e){ deliver(e); }));
+            relaypdf::set_cross(listener,crosshair);
+            applied=crosshair;
+        })
+    }
+}
+
+enum PdfDecision { pending, cancel, discard, submit, unlock }
+
+@View PdfReader {
+    let file: relaypdf::Path
+    let preview_title: String = ""
+    let embedded: Bool = false
+    @Event leave: () -> Void
+    @State r: relaypdf::Reader
+    @State w: Float = 1000.f
+    @State over_paper: Bool = false
+    @State over_text: Bool = false
+    @State decision: PdfDecision = .pending
+    @State prompt_blur: Float = 0.f
+    node {
+        layout(width: .fill,height: .fill,on_resize: { (width,height) => w=width; })
+        stack(h: .center,v: .center)
+        paint(color: midnight())
+        timer(enabled: !r.started, on_timeout: { r.start(file,preview_title); })
+        focus(tab_index: -1, request: r.panel==relaypdf::none ? r.focus : 0)
+        keyboard(text_input: false, on_key: { (ev) =>
+            if (!ev.pressed || r.leaving || r.request.active() || r.panel!=relaypdf::none) return false;
+            using K=::saya::Key;
+            if (ev.key==K::Escape) {
+                if (r.palette || r.drag.held) r.cancel();
+                else if (station::fullscreen_active(window)) station::leave_fullscreen(window);
+                else r.cancel();
+                return true;
+            }
+            if (r.palette) return false;
+            if (ev.modifiers==PointerModifiers::Control) {
+                if(ev.key==K::O) r.action(relaypdf::folder);
+                else if(ev.key==K::S) r.action(relaypdf::save);
+                else if(ev.key==K::Z) r.action(relaypdf::undo);
+                else return false;
+                return true;
+            }
+            if(ev.modifiers!=PointerModifiers::None)return false;
+            if(ev.key==K::Up || ev.key==K::Left || ev.key==K::PageUp)r.action(relaypdf::prev);
+            else if(ev.key==K::Down || ev.key==K::Right || ev.key==K::PageDown)r.action(relaypdf::next);
+            else if(ev.key==K::F){ if(!ev.repeated)station::toggle_fullscreen(window); }
+            else return false;
+            return true;
+        })
+        PdfFilePicker(request: r.request, finish: { (result) => r.picked(result); })
+        PdfWheelInput(crosshair: r.shape() && (over_paper || r.drawing()) && !r.palette &&
+                                 !r.request.active() && r.panel==relaypdf::none && !r.leaving,
+                      deliver: { (e) => r.wheel(e); })
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: r.animating(), delay_ms: 12, restart: r.frame, on_timeout: { r.advance(); })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: r.needs_refine(), delay_ms: 150, restart: r.resize_epoch, on_timeout: { r.refine(); })
+        }
+        node {
+            layout(width: 0,height: 0)
+            timer(enabled: r.leaving, on_timeout: { if (embedded) leave(); else window.request_close(); })
+        }
+        node {
+            layout(width: 0,height: 0)
+            timer(enabled: decision!=PdfDecision::pending, delay_ms: sheet_unmount_delay(), on_timeout: {
+                const auto choice=decision;
+                decision=PdfDecision::pending;
+                if (choice==PdfDecision::cancel) r.cancel();
+                else if (choice==PdfDecision::discard) r.discard();
+                else if (choice==PdfDecision::unlock) r.finish_unlock();
+                else if (choice==PdfDecision::submit) {
+                    if (r.panel==relaypdf::unsaved) r.action(relaypdf::save);
+                    else if (r.panel==relaypdf::type_note) r.submit(r.field);
+                }
+            })
+        }
+        SheetZoom(presented: r.panel!=relaypdf::none && !r.request.active() && decision==PdfDecision::pending,
+                  changed: { (v) => prompt_blur=v; }) {
+            node {
+                layout(width: .fill,height: .fill)
+                linear(axis: .vertical,cross: .stretch)
+                hit_test(policy: r.panel==relaypdf::none && !r.request.active() ? .passthrough : .none)
+                input(enabled: r.panel==relaypdf::none && !r.request.active())
+                PdfTop(r: r,w: w,embedded: embedded,act: { (a) => r.action(a); })
+                node {
+                    layout(width: .fill,grow: 1,min_height: 0,pad_x: relaypdf::side_inset)
+                    stack(h: .center,v: .center)
+                    node {
+                        layout(width: .fill,height: .fill,on_resize: { (x,y) => r.size(x,y); })
+                        stack(h: .start,v: .start)
+                        clip(enabled: true, radius: 0)
+                        hit_test(policy: .opaque)
+                        cursor(style: r.tool==relaypdf::hand || (r.tool==relaypdf::text && (over_text || r.drag.note>=0))
+                                    ? .hand : r.tool==relaypdf::text && over_paper ? .ibeam : .arrow)
+                        pointer(on_event: { (ev) =>
+                            const auto p=ev.local_position;
+                            if(ev.phase==PointerPhase::Down && ev.button==PointerButton::Left)r.down(p.x,p.y);
+                            else if(ev.phase==PointerPhase::Up && ev.button==PointerButton::Left)r.up(p.x,p.y);
+                            else if(ev.phase==PointerPhase::Move && r.drag.held)r.move(p.x,p.y);
+                            else if(ev.phase==PointerPhase::Cancel)r.cancel_drag();
+                            const bool inside=ev.phase!=PointerPhase::Leave && ev.phase!=PointerPhase::Cancel;
+                            over_paper=inside && r.on_paper(p.x,p.y);
+                            over_text=over_paper && r.tool==relaypdf::text && r.note_at(p.x,p.y)>=0;
+                        })
+                        if (r.previous) {
+                            node {
+                                layout(width: r.prior.width(),height: r.prior.height())
+                                transform(translate_x: r.prior.left(),translate_y: r.prior.top()-r.turn.distance*r.turn.progress)
+                                layer(opacity: 1.f-r.turn.progress*r.turn.progress*r.turn.progress)
+                                hit_test(policy: .none)
+                                image(source: r.previous,fit: .fill,radius: 0)
+                            }
+                        }
+                        if (r.image) {
+                            node {
+                                layout(width: r.width(),height: r.height())
+                                transform(translate_x: r.left(),translate_y: r.top()+r.turn.distance*(1.f-r.turn.progress))
+                                layer(opacity: r.turn.progress)
+                                hit_test(policy: .none)
+                                image(source: r.image,fit: .fill,radius: 0)
+                            }
+                        } else {
+                            node {
+                                layout(width: .fill,height: .fill)
+                                linear(axis: .vertical,gap: 15,main: .center,cross: .center)
+                                Text(content: r.message.empty() ? "PDF 阅读器" : r.message, color: pdf_quiet(),size: 16.f,wrap: .word)
+                                PdfButton(glyph: relaypdf::folder,label: "打开本地 PDF",hint: "打开 PDF",chosen: true,tap: { r.action(relaypdf::folder); })
+                            }
+                        }
+                        if (r.drawing()) {
+                            node {
+                                layout(width: r.preview().w,height: r.preview().h)
+                                transform(translate_x: r.preview().x,translate_y: r.preview().y)
+                                hit_test(policy: .none)
+                                image(source: relaypdf::outline(r),fit: .fill)
+                            }
+                        }
+                        if (r.selected>=0) {
+                            node {
+                                layout(width: r.note_bounds().w+8,height: r.note_bounds().h+8)
+                                stack(h: .center,v: .center)
+                                transform(translate_x: r.note_bounds().x-4,translate_y: r.note_bounds().y-4)
+                                hit_test(policy: .none)
+                                border(color: indigo(),width: 1.3f,radius: 6)
+                                if (r.floating_text) {
+                                    node {
+                                        layout(width: r.note_bounds().w,height: r.note_bounds().h)
+                                        image(source: r.floating_text,fit: .fill)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (r.count>0) { PdfDock(r: r,w: w,act: { (a) => r.action(a); },
+                            show_ink: { r.palette=true; },choose: { (i) => r.choose_ink(i); }) }
+            }
+        }
+        for (panel in std::array{r.request.active() ? int(relaypdf::none) : r.panel}) key(panel) {
+            if (panel!=relaypdf::none) {
+                PdfPrompt(r: r, softness: prompt_blur, closing: decision!=PdfDecision::pending,
+                          change: { (s) => r.field=s; r.guard(); },
+                          cancel: { if (!r.unlocking() && decision==PdfDecision::pending) decision=PdfDecision::cancel; },
+                          discard: { if (decision==PdfDecision::pending) decision=PdfDecision::discard; },
+                          opened: { decision=PdfDecision::unlock; },
+                          accept: { (s) =>
+                              if (decision!=PdfDecision::pending || r.unlocking()) return;
+                              // Keep a failed password attempt in the same field and clear it immediately.
+                              if (r.panel==relaypdf::password) r.submit(s);
+                              else if (r.panel==relaypdf::unsaved || s.find_first_not_of(" \t\r\n")!=std::string::npos) {
+                                  if (r.panel==relaypdf::type_note) { r.field=s; r.guard(); }
+                                  decision=PdfDecision::submit;
+                              }
+                          })
+            }
+        }
+    }
+}
+
+@View PdfTop {
+    let r: relaypdf::Reader
+    let w: Float
+    let embedded: Bool
+    @Event act: (Int) -> Void
+    node {
+        layout(width: .fill, height: relaypdf::top_inset, pad_x: w<640 ? 12 : 20)
+        linear(axis: .horizontal, gap: 10, cross: .center)
+        if (embedded) { PdfButton(glyph: relaypdf::back, hint: "返回文件", tap: { act(relaypdf::back); }) }
+        node {
+            layout(grow: 1, min_width: 0, height: .fill)
+            linear(axis: .vertical, gap: 3, main: .center, cross: .stretch)
+            window_drag()
+            Text(content: r.name.empty() ? "PDF 阅读器" : r.name, size: w<650 ? 15.f : 17.f, color: white_ink(), weight: 700, wrap: .none, max_lines: 1, overflow: .ellipsis)
+            Text(content: r.status(), size: 12.f, color: r.dirty() ? signal() : pdf_quiet(), wrap: .none, max_lines: 1, overflow: .ellipsis)
+        }
+        node {
+            layout(pad_x: 5, pad_y: 5)
+            linear(axis: .horizontal, cross: .center, gap: 3)
+            paint(color: pdf_panel(),radius: 15)
+            PdfButton(glyph: relaypdf::folder, label: w<760 ? "" : "打开", hint: "打开本地 PDF   Ctrl+O", tap: { act(relaypdf::folder); })
+            PdfButton(glyph: relaypdf::save, label: w<650 ? "" : "保存", hint: "保存到本机   Ctrl+S",
+                      enabled: r.dirty() && r.writable(), chosen: r.dirty(), tap: { act(relaypdf::save); })
+            PdfButton(glyph: relaypdf::save_as, label: w<595 ? "" : "另存为", enabled: r.writable(), hint: "另存为 PDF",
+                      tap: { act(relaypdf::save_as); })
+        }
+        node {
+            layout(pad_x: 4, pad_y: 4)
+            linear(axis: .horizontal, gap: 1, cross: .center)
+            if (!window.is_fullscreen()) {
+                PdfButton(glyph: relaypdf::minimize, hint: "最小化", tap: { window.minimize(); })
+            }
+            PdfButton(glyph: window.is_fullscreen() ? relaypdf::shrink : relaypdf::expand,
+                      hint: window.is_fullscreen() ? "退出全屏" : "全屏阅读   F",
+                      tap: { station::toggle_fullscreen(window); })
+            if (!window.is_fullscreen()) {
+                PdfButton(glyph: relaypdf::close, hint: embedded ? "关闭文档" : "关闭", tap: { act(relaypdf::back); })
+            }
+        }
+    }
+}
+
+@View PdfDock {
+    let r: relaypdf::Reader
+    let w: Float
+    @Event act: (Int) -> Void
+    @Event show_ink: () -> Void
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: .fill, height: w<605 && r.writable() ? 122 : 84)
+        linear(axis: w<605 && r.writable() ? .vertical : .horizontal, gap: w<605 && r.writable() ? 7 : 12, main: .center, cross: .center)
+        node {
+            layout(pad_x: 6, pad_y: 6)
+            linear(axis: .horizontal, gap: 2, cross: .center)
+            paint(color: pdf_panel(), radius: 16)
+            PdfButton(glyph: relaypdf::prev,hint: "上一页   ↑ / 滚轮上",enabled: r.target_page()>0,tap: { act(relaypdf::prev); })
+            node {
+                layout(min_width: 56)
+                stack(h: .center, v: .center)
+                Text(content: r.page_label(), size: 14.f, family: "Consolas",weight: 600,color: white_ink())
+            }
+            PdfButton(glyph: relaypdf::next,hint: "下一页   ↓ / 滚轮下",enabled: r.target_page()+1<r.count,tap: { act(relaypdf::next); })
+            node { layout(width: 1,height: 18,margin_left: 4,margin_right: 4) paint(color: Color(.26,.30,.43,1)) }
+            PdfButton(glyph: relaypdf::minus,hint: "缩小   Ctrl + 滚轮下",enabled: r.target_zoom()>1.f,tap: { act(relaypdf::minus); })
+            Tooltip(text: "适合页面", delay_ms: hover_delay_ms()) {
+                node {
+                    layout(width: 51,height: 36)
+                    stack(h: .center,v: .center)
+                    cursor(style: .hand)
+                    input(on_click: { act(relaypdf::fit); })
+                    Text(content: r.scale_label(), color: white_ink(),size: 14.f,weight: 600,family: "Consolas")
+                }
+            }
+            PdfButton(glyph: relaypdf::plus,hint: "放大   Ctrl + 滚轮上",enabled: r.target_zoom()<5.f,tap: { act(relaypdf::plus); })
+        }
+        if (r.writable()) {
+            node {
+                layout(pad_x: 6,pad_y: 6)
+                linear(axis: .horizontal,gap: 3,cross: .center)
+                paint(color: pdf_panel(), radius: 16)
+                PdfButton(glyph: relaypdf::hand,fixed: true,label: w<810 ? "" : "阅读",hint: "阅读 · 拖动画面",chosen: r.tool==relaypdf::hand,tap: { act(relaypdf::hand); })
+                PdfButton(glyph: relaypdf::box,fixed: true,label: w<810 ? "" : "矩形",hint: "画矩形框",chosen: r.tool==relaypdf::box,tap: { act(relaypdf::box); })
+                PdfButton(glyph: relaypdf::oval,fixed: true,label: w<810 ? "" : "椭圆",hint: "画椭圆",chosen: r.tool==relaypdf::oval,tap: { act(relaypdf::oval); })
+                PdfButton(glyph: relaypdf::arrow,fixed: true,label: w<810 ? "" : "箭头",hint: "从箭尾拖向箭头",chosen: r.tool==relaypdf::arrow,tap: { act(relaypdf::arrow); })
+                PdfButton(glyph: relaypdf::text,fixed: true,label: w<810 ? "" : "文字",hint: "点击添加文字，拖动调整位置",chosen: r.tool==relaypdf::text,tap: { act(relaypdf::text); })
+                PdfInkButton(selected: r.ink,opened: r.palette,show: { show_ink(); },select_ink: { (i) => choose(i); })
+                PdfButton(glyph: relaypdf::undo,hint: "撤销   Ctrl+Z",enabled: r.dirty(),tap: { act(relaypdf::undo); })
+            }
+        }
+    }
+}
+
+@View PdfPrompt {
+    let r: relaypdf::Reader
+    let softness: Float
+    let closing: Bool
+    @Event change: (String) -> Void
+    @Event accept: (String) -> Void
+    @Event cancel: () -> Void
+    @Event discard: () -> Void
+    @Event opened: () -> Void
+    @State ready: Bool = false
+    RelaySheet(width: std::min(390.f,window.width()-32.f), softness: softness, ready: ready, closing: closing,
+               blocked: r.unlocking(), surface: pdf_panel(), outline: Color(.255,.29,.4,1),
+               present: { ready=true; }, cancel: { cancel(); }) {
+        node {
+            layout(width: .fill,pad_x: 22,pad_y: 21)
+            linear(axis: .vertical,gap: 15,cross: .stretch)
+            input(enabled: !closing)
+            Row(width: .fill,gap: 8) {
+                Text(content: r.panel==relaypdf::unsaved ? "保存这次标注吗？" : r.panel==relaypdf::password ? r.unlocking() ? "已解锁" : "此 PDF 需要密码" : "添加文字",color: white_ink(),size: 20.f,weight: 700)
+                node { layout(grow: 1) }
+                if (r.panel==relaypdf::password) {
+                    for (attempt in std::array{r.attempt}) key(attempt) {
+                        PdfLock(opening: r.unlocking(),active: attempt>0,opened: { opened(); })
+                    }
+                }
+            }
+            if (r.panel!=relaypdf::unsaved) {
+                TextField(value: r.field, placeholder: r.unlocking() ? "正在打开文档…" : r.panel==relaypdf::password ? "输入文档打开密码" : "输入要写在纸面上的文字",
+                          secure: r.panel==relaypdf::password, enabled: !r.unlocking(), size: 16.f, max_length: r.panel==relaypdf::password ? 256 : 100,
+                          autofocus: true, focus_request: ready ? r.focus+1 : 0, text_color: midnight(),background_color: white_ink(),
+                          on_change: { (s) => change(s); }, on_submit: { (s) => if (!s.empty()) accept(s); })
+            }
+            if (r.panel==relaypdf::password) {
+                // Reserve one line so a rejected password never moves the lock or input.
+                node {
+                    layout(width: .fill,height: 19)
+                    stack(h: .start,v: .center)
+                    Text(content: r.unlocking() ? "密码正确" : r.message.empty() ? "密码仅用于本次打开" : r.message,
+                         color: r.unlocking() ? signal() : r.message.empty() ? pdf_quiet() : Color(1,.57,.54,1),size: 13.f)
+                }
+            } else if (!r.message.empty()) {
+                Text(content: r.message,color: Color(1,.72,.63,1),size: 14.f, wrap: .word)
+            }
+            Row(width: .fill,gap: 6,main: .end) {
+                PdfButton(glyph: relaypdf::back,label: "取消",hint: "取消",enabled: !r.unlocking(),tap: { cancel(); })
+                if (r.panel==relaypdf::unsaved) {
+                    PdfButton(glyph: relaypdf::close,label: "放弃",hint: "不保存修改",tap: { discard(); })
+                }
+                PdfButton(glyph: r.panel==relaypdf::unsaved ? relaypdf::save : relaypdf::next, chosen: true,
+                          label: r.panel==relaypdf::unsaved ? "保存" : r.panel==relaypdf::password ? "打开" : "确定",
+                          hint: "确认",enabled: r.panel==relaypdf::unsaved || !r.field.empty(),tap: { accept(r.field); })
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+import "std"
+import cpp "pdf_dialogs.h"
+import cpp "window_chrome.h"
+
+// Start after the click frame has closed the previous prompt. Only this
+// view owns the worker's reply, so a late result cannot reach a new reader.
+@View PdfFilePicker {
+    let request: relaypdf::PickRequest
+    @Event finish: (relaypdf::PickResult) -> Void
+    @State picker: relaypdf::Picker
+    @State tick: Int = 0
+    node {
+        layout(width: 0, height: 0)
+        hit_test(policy: .none)
+        timer(enabled: request.active(), restart: tick, delay_ms: picker.active() ? 32 : 1, on_timeout: {
+            ++tick;
+            if(!picker.active()){
+                auto* owner=station::native_window(window);
+                picker.start(owner ? owner->native_window() : nullptr,request);
+            }
+            if(auto result=picker.poll())finish(*result);
+        })
+    }
+}

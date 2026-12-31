@@ -1,0 +1,123 @@
+import "std"
+import "station_style.jmn"
+import "home_frame.jmn"
+import "relay_art.jmn"
+import "window_chrome.jmn"
+
+@View RelayCaption {
+    @Context daylight: Bool = false
+    let overlay_controls: Bool = false
+    let name_scale: Float = 1.f
+    let name_offset: Float = 0.f
+    let home: Bool
+    let flying: Bool
+    let width: Float
+    @State dark_caption: Bool = false
+    node {
+        layout(width: .fill, height: 61)
+        linear(axis: .horizontal, cross: .stretch)
+        // Switch contrast when the white panel is at half opacity.
+        timer(enabled: home != dark_caption, delay_ms: flying ? home_halfway_ms() : 0, on_timeout: { dark_caption = home; })
+        node {
+            layout(grow: 1, height: .fill)
+            linear(axis: .horizontal, cross: .stretch)
+            hit_test(policy: home || flying ? .none : .passthrough)
+            CaptionDragArea(inset: brand_inset(width < 695)) {
+                Row(gap: 8, cross: .center) {
+                    node {
+                        layer(opacity: home ? 0.0f : 1.0f)
+                        transform(scale_x: home ? 0.55f : 1.0f, scale_y: home ? 0.55f : 1.0f)
+                        transition(default_motion: TweenSpec::ease_out(home_seconds(0.36f), home ? 0.0f : home_seconds(0.64f)))
+                        RelayMark(size: 31.0f, ink: compact_login(width) ? indigo() : signal())
+                    }
+                    node {
+                        stack(h: .start, v: .start)
+                        node {
+                            hit_test(policy: .none)
+                            // Start just after the 31-DIP mark and 8-DIP gap. The home
+                            // tabs are centred at y=38, versus 30.5 in the login row.
+                            transform(translate_x: home ? 145.f-brand_inset(width < 695)-39.f : 0.f,
+                                      translate_y: home ? 7.5f+name_offset : 0.f, pivot_x: 0, pivot_y: 0.5f,
+                                      scale_x: home ? name_scale : 1.f, scale_y: home ? name_scale : 1.f)
+                            // In a narrow window the parcel crosses the wordmark.
+                            layer(opacity: compact_login(width) && flying && home != dark_caption ? 0.0f : 1.0f)
+                            transition(default_motion: flying ? home_motion() : TweenSpec::linear(0),
+                                       opacity: home != dark_caption ? TweenSpec::ease_out(home_seconds(0.10f)) :
+                                       TweenSpec::ease_out(home_seconds(0.26f),home_seconds(0.38f)))
+                            RelayName(inverse: (flying ? dark_caption : home) ? !daylight : !compact_login(width))
+                        }
+                    }
+                }
+            }
+        }
+        // The modal owns its own controls. Re-read the native pin when it hands them back.
+        for (home_controls in std::array{home && !overlay_controls}) key(home_controls) {
+            if (!overlay_controls) {
+                WindowControls(inverse: !daylight && (flying ? dark_caption : home), pinnable: home_controls)
+            }
+        }
+    }
+}
+
+// Both surfaces stay in layout throughout the flight. Only the host owns
+// authentication and decides which content to mount in the two slots.
+@View RelayScene {
+    let expansion: Float = 0.f
+    let name_scale: Float = 1.f
+    let name_offset: Float = 0.f
+    let home: Bool
+    let flying: Bool
+    let width: Float
+    let online: Bool
+    let checking: Bool = false
+    let service_detail: String = ""
+    let paused: Bool = false
+    let overlay_controls: Bool = false
+    @Event on_check_service: () -> Void
+    @Event on_settled: () -> Void
+    @Content default content
+    @Content login
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        timer(enabled: flying, delay_ms: home_transition_ms(), on_timeout: { on_settled(); })
+        HomeFrame(online: online, checking: checking, service_detail: service_detail,
+                  home: home, flying: flying, compact: compact_login(width), expansion: expansion) {
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .start, v: .start)
+                content()
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill, visibility: home && !flying ? .hidden : .visible)
+            stack(h: .end, v: .center)
+            timer(enabled: !home, on_timeout: { station::set_window_pinned(window, false); })
+            hit_test(policy: home || flying ? .none : .passthrough)
+            node {
+                layout(width: compact_login(width) ? width : width - login_panel_width(width), height: .fill,
+                       pad_x: compact_login(width) ? 24 : 34, pad_y: 16)
+                stack(h: .center, v: .center)
+                paint(color: white_ink())
+                // Block input on the group so the fields fade with their background.
+                input(enabled: !home && !flying)
+                layer(opacity: home ? 0.0f : 1.0f)
+                transition(opacity: home_motion())
+                login()
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .start, v: .start)
+            layer(opacity: 1.f-expansion)
+            hit_test(policy: expansion > 0 ? .none : .passthrough)
+            RelayCaption(home: home, flying: flying, width: width, overlay_controls: overlay_controls,
+                         name_scale: name_scale, name_offset: name_offset)
+            RelayFlight(docked: home, dock_scale: 0.50f, flight_motion: home_motion(),
+                        width: width, check_enabled: !checking,
+                        backdrop_motion: TweenSpec::ease_in_out(home_seconds(0.46f), home ? 0.0f : home_seconds(0.54f)),
+                        paused: paused || (home && !flying), flying: flying,
+                        on_check_service: { on_check_service(); })
+        }
+    }
+}

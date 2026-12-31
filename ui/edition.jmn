@@ -1,0 +1,10 @@
+import "std"
+
+// Default edition has no additional workspace.
+@View EditionPanel {
+    let active: Bool
+    let account: String
+    @Event cover: (Bool) -> Void
+    @Event revoked: (Bool) -> Void
+    node { layout(width: 0, height: 0, overlay: true) }
+}

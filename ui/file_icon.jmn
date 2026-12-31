@@ -1,0 +1,52 @@
+import "std"
+import "motion_style.jmn"
+import cpp "relay_file_icons.h"
+
+// Match the four spline segments in the SVG. All layers advance together.
+func file_icon_motion(phase: Int) -> TweenSpec {
+    const auto duration = phase == 1 ? 0.08f : phase == 2 ? 0.16f : 0.12f;
+    const auto y1 = phase == 2 ? 1.0f : phase == 3 ? 0.8f : 0.0f;
+    return TweenSpec::bezier(duration, 0.333333f, y1, 0.666667f, 1.0f);
+}
+
+@View FileTypeIcon {
+    let kind: station::FileKind
+    let size: Float
+    let trigger: Int
+    let detail: Bool = false
+    @State finished: Int = 0
+    @State phase: Int = 1
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        // Start on the input frame. Absolute cue times keep late frames from
+        // adding up, and a quick second entry lets the current gesture finish.
+        for (cue in std::array{80,240,360,action_icon_ms()}) key(cue) {
+            node {
+                layout(width: 0, height: 0)
+                timer(enabled: trigger != finished, delay_ms: cue, on_timeout: {
+                    if (cue == action_icon_ms()) { finished = trigger; phase = 1; }
+                    else phase = cue == 80 ? 2 : cue == 240 ? 3 : 4;
+                })
+            }
+        }
+        for (part in station::file_icons::artwork(kind,detail)) key(part.index) {
+            FileIconLayer(part: part, size: size, phase: trigger == finished ? 0 : phase)
+        }
+    }
+}
+
+@View FileIconLayer {
+    let part: station::file_icons::Part
+    let size: Float
+    let phase: Int
+    node {
+        layout(width: .fill, height: .fill)
+        image(source: part.source, fit: .contain, radius: 0)
+        transform(translate_x: part.frames[phase].x*size/24.0f, translate_y: part.frames[phase].y*size/24.0f,
+                  rotation_deg: part.frames[phase].angle, scale_x: part.frames[phase].sx, scale_y: part.frames[phase].sy,
+                  pivot_x: part.px/24.0f, pivot_y: part.py/24.0f)
+        transition(default_motion: file_icon_motion(phase))
+    }
+}

@@ -1,0 +1,427 @@
+import "std"
+import "editor.jmn"
+import "../../ui/virtual_list.jmn"
+import cpp "home_session.h"
+import "controls.jmn"
+import "home_overlay.jmn"
+import "clipboard.jmn"
+import "upload_actions.jmn"
+import "move_picker.jmn"
+import "navigation.jmn"
+import "publishers.jmn"
+import "categories.jmn"
+import "sheet_strip.jmn"
+import "../../ui/motion_style.jmn"
+import "../../ui/svg_icon.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+
+func remote_panel_title(panel: Int) -> String {
+    switch (panel) {
+    case lab::navigation: return "浏览";
+    case lab::notices: return "通知";
+    case lab::upload_options: return "上传文件";
+    case lab::confirm_clip: return "发送到共享剪贴板";
+    case lab::confirm_upload: return "确认上传";
+    case lab::sharing: return "取件链接";
+    case lab::details: return "文件详情";
+    case lab::confirm_delete: return "删除文件？";
+    case lab::confirm_publish: return "公开发布";
+    case lab::new_folder: return "新建文件夹";
+    case lab::move_picker: return "移动至";
+    case lab::folder_info: return "文件夹详情";
+    default: return "";
+    }
+}
+
+func upload_place(area: Int, tag: Int) -> String {
+    const auto path=lab::directory_path(lab::subfolder(area) ? area : lab::root_dir);
+    if (tag!=-1) return "加入「"+orgcat::title(tag)+"」  ·  上传至 "+path;
+    return "上传至   /   "+path;
+}
+
+@View UploadOptions {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    @Event act: (Int,Int) -> Void
+    Column(width: .fill, gap: 12) {
+        Text(content: upload_place(data.area,orgcat::manual(data.area) ? data.area : -1), color: home_muted(daylight), size: 14.0f, max_lines: 1, overflow: .ellipsis)
+        UploadActions(prefs: data.prefs, enabled: !data.busy() && !data.syncing, act: { (a,i) => act(a,i); })
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        Row(gap: 8) {
+            LabAction(icon: lab::glyph_eye(daylight), title: "打开本地 PDF", small: true, on_click: { act(lab::local_pdf,0); })
+            LabAction(icon: lab::glyph_cover_wave(daylight), title: "播放本地音乐", small: true, on_click: { act(lab::local_audio,0); })
+        }
+    }
+}
+
+@View DropConfirmation {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    @Event act: (Int,Int) -> Void
+    Column(width: .fill, gap: 12) {
+        Text(content: data.drop_label, color: home_ink(daylight), weight: 600, size: 16.0f, max_lines: 1, overflow: .ellipsis, wrap: .none)
+        if (!data.drop_error.empty()) {
+            Text(content: data.drop_error, color: home_muted(daylight), size: 14.f, max_lines: 3, overflow: .ellipsis)
+        } else {
+            Text(content: upload_place(data.area,data.only_folders ? -1 : data.drop_tag_id), color: home_muted(daylight), size: 14.0f, max_lines: 2, overflow: .ellipsis)
+            if (!data.drop_summary.empty()) {
+                Text(content: data.drop_summary, color: home_ink(daylight), size: 14.f, weight: 600)
+            }
+            if (!data.drop_warning.empty()) {
+                Text(content: data.drop_warning, color: home_muted(daylight), size: 14.f)
+            }
+        }
+        if (data.scanning || !data.drop_error.empty() || data.only_folders) {
+            Row(gap: 8) {
+                if (data.only_folders) {
+                    LabAction(icon: lab::glyph_folder(true), title: "确认创建文件夹", small: true, bright: true,
+                              on_click: { act(lab::send_drop,data.prefs.retention); })
+                }
+                LabAction(icon: lab::glyph_back(daylight), title: data.drop_error.empty() ? "取消" : "关闭", small: true,
+                          on_click: { act(lab::panel,lab::none); })
+            }
+        } else {
+            UploadActions(prefs: data.prefs, drop: true, enabled: !data.busy() && !data.syncing, act: { (a,i) => act(a,i); })
+        }
+    }
+}
+
+@View TransferRows {
+    @Context daylight: Bool = false
+    let rows: station::TransferRows
+    let bits: Bool
+    @Event act: (Int,Int) -> Void
+    let position: relay::MeasuredRows
+    @Event moved: (Float,Float) -> Void
+    let count: Int
+    let height: Float
+    @State first: Int = 0
+    @State last: Int = 0
+    RelayVirtualList(count: count, row_height: position.estimate, gap: position.gap, height: height, grow: 0,
+                     measured: position, on_viewport: { (y,h) => moved(y,h); },
+                     on_slice: { (a,b) => first=a; last=b; }) {
+        for (item in rows) key(item.id) slice(first,last) {
+            node {
+                layout(width: .fill, height: 72, pad_left: 2, pad_right: count*78.f-6.f>height ? 20 : 2)
+                linear(axis: .horizontal, gap: 9, cross: .center)
+                node {
+                    layout(width: 36, height: 36)
+                    stack(h: .center, v: .center)
+                    paint(color: home_bg(daylight), radius: 11)
+                    SvgGlyph(icon: item.uploading ? lab::glyph_up(daylight) : lab::glyph_down(daylight), size: 19.f)
+                }
+                node {
+                    layout(grow: 1, min_width: 0)
+                    linear(axis: .vertical, gap: 6, cross: .stretch)
+                    node {
+                        layout(width: .fill, height: 20)
+                        linear(axis: .horizontal, gap: 8, cross: .center)
+                        node {
+                            layout(grow: 1, min_width: 0)
+                            Tooltip(text: item.name, delay_ms: hover_delay_ms()) {
+                                Text(content: item.name, size: 14.f, weight: 600, color: home_ink(daylight),
+                                     max_lines: 1, wrap: .none, overflow: .ellipsis)
+                            }
+                        }
+                        Text(content: item.label(),
+                             color: item.failed() ? home_danger(daylight) : item.paused() || item.percent<0 ? home_muted(daylight) : home_accent(daylight),
+                             size: 13.f, weight: 600, wrap: .none)
+                    }
+                    if (!item.failed()) {
+                        node {
+                            layout(width: .fill, height: 4)
+                            paint(color: home_rule(daylight), radius: 2)
+                            hit_test(policy: .none)
+                            node {
+                                layout(width: .fill, height: .fill)
+                                paint(color: item.paused() ? home_muted(daylight) : home_accent(daylight), radius: 2)
+                                transform(scale_x: std::max(0,item.percent)/100.f, pivot_x: 0.f)
+                                transition(scale_x: lab_ease(125,0))
+                            }
+                        }
+                    }
+                    Tooltip(text: item.error, delay_ms: hover_delay_ms()) {
+                        Text(content: item.detail(bits), color: item.failed() ? home_danger(daylight) : home_muted(daylight),
+                             size: 12.f, max_lines: 1, wrap: .none, overflow: .ellipsis)
+                    }
+                }
+                node {
+                    linear(axis: .horizontal, gap: 2, cross: .center)
+                    LabAction(icon: item.failed() ? lab::glyph_reset(daylight) : item.paused() ? lab::glyph_resume(daylight) : lab::glyph_pause(daylight),
+                              hint: item.failed() ? (item.cleanup ? "重试取消" : "重试") : item.paused() ? "继续" : "暂停",
+                              small: true, enabled: !item.stopping(), selected: item.paused() || item.failed(),
+                              lift: item.failed() ? 0 : -2, tilt: item.failed() ? -45 : 0,
+                              on_click: { act(item.failed() ? lab::retry_transfer : item.paused() ? lab::resume_transfer : lab::pause_transfer,item.id); })
+                    LabAction(icon: lab::glyph_close(daylight), hint: item.cleanup ? "移除记录" : "取消任务", small: true,
+                              enabled: !item.canceling(), tilt: 24, lift: 0, on_click: { act(lab::cancel_transfer,item.id); })
+                }
+            }
+        }
+    }
+}
+
+@View NoticeTabs {
+    @Context daylight: Bool = false
+    let count: Int
+    let unread: Bool
+    let messages: Bool
+    @Event choose: (Bool) -> Void
+    node {
+        layout(width: 210, height: 34, pad: 3)
+        stack(h: .start, v: .center)
+        paint(color: home_bg(daylight), radius: 13)
+        node {
+            layout(width: 102, height: .fill)
+            paint(color: home_accent(daylight), radius: 11)
+            transform(translate_x: messages ? 102.f : 0.f)
+            transition(translate_x: lab_motion())
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .horizontal)
+            SheetChoice(title: count>999 ? "传输 999+" : count ? std::string("传输 ")+std::to_string(count) : "传输失败", active: !messages, width: 102, choose: { choose(false); })
+            SheetChoice(title: unread ? "站内消息 •" : "站内消息", active: messages, width: 102, choose: { choose(true); })
+        }
+    }
+}
+
+@View NoticeCenter {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let h: Float
+    let messages: Bool
+    @Event act: (Int,Int) -> Void
+    @State transfer_scroll: relay::MeasuredRows = relay::MeasuredRows(72.f,6.f)
+    @State inbox: lab::NoticeSnapshot = lab::remote.inbox
+    @State sizes: relay::MeasuredRows = relay::MeasuredRows(38.f,9.f)
+    @State first: Int = 0
+    @State last: Int = 0
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: h<320 ? 8 : 14)
+        // Replace the snapshot and its measured offsets together, even if
+        // a background refresh only reorders the same number of notices.
+        timer(enabled: inbox!=data.notices_list(), restart: data.revision, on_timeout: {
+            sizes.replace(*inbox,*data.notices_list());
+            inbox=data.notices_list();
+        })
+        for (tasks in std::array{!messages && (data.transfer_count || data.transfer_errors)}) key(tasks) {
+            if (tasks) {
+                TransferRows(rows: data.transfer_rows, count: data.transfer_count+data.transfer_errors,
+                             bits: data.prefs.speed_bits, act: { (a,i) => act(a,i); },
+                             position: transfer_scroll, moved: { (y,v) => transfer_scroll.observe(y,v); },
+                             height: std::min(window.height()-178.f, std::min(306.f,(data.transfer_count+data.transfer_errors)*78.f-6.f)))
+                node {
+                    layout(width: .fill, height: 32)
+                    linear(axis: .horizontal, cross: .center, gap: 6)
+                    Text(content: data.transfer_count ? std::to_string(data.transfer_running)+" 进行中  ·  "+
+                                  std::to_string(data.transfer_count-data.transfer_running-data.transfer_paused)+" 等待  ·  "+
+                                  std::to_string(data.transfer_paused)+" 暂停" : "暂无进行中的任务",
+                         size: 13.f, color: home_muted(daylight), wrap: .none, max_lines: 1, overflow: .ellipsis)
+                    node { layout(grow: 1) }
+                    if (data.transfer_errors) {
+                        LabAction(icon: lab::glyph_close(daylight), title: "清除失败记录", small: true, tilt: 22, lift: 0,
+                                  on_click: { act(lab::clear_failures,0); })
+                    } else {
+                        LabAction(icon: lab::glyph_tune(daylight), title: "传输设置", small: true, on_click: { act(lab::settings_tab,3); })
+                    }
+                }
+            } else {
+                if (data.notices_list()->empty()) {
+                    Text(content: data.syncing ? "正在读取通知…" : "暂无通知", size: 14.0f, color: home_muted(daylight))
+                } else {
+                    RelayVirtualList(height: std::min(h-157.f,220.f), grow: 0, count: int(inbox->size()), row_height: sizes.estimate, gap: sizes.gap,
+                                     measured: sizes, on_viewport: { (y,h) => sizes.observe(y,h); },
+                                     on_slice: { (a,b) => first=a; last=b; }) {
+                        for (notice in *inbox) key(std::to_string(notice.id)) slice(first,last) {
+                            node {
+                                layout(width: .fill, on_resize: { (w,h) =>
+                                    sizes.measure_row(*inbox,notice.id,first,last,w,h);
+                                })
+                                linear(axis: .vertical, cross: .stretch)
+                                Text(content: notice.message, color: notice.read_at ? home_muted(daylight) : home_ink(daylight), size: 14.0f)
+                            }
+                        }
+                    }
+                }
+                Row(gap: 8) {
+                    LabAction(icon: lab::glyph_time(true), title: "临期文件", bright: true, on_click: { act(lab::go,lab::expiring); })
+                    LabAction(icon: lab::glyph_check(daylight), title: "全部已读", enabled: data.unread && !data.syncing, on_click: { act(lab::read_all,0); })
+                }
+            }
+        }
+    }
+}
+
+@View RemotePanelBody {
+    let data: lab::Library
+    let h: Float
+    let id: Int
+    let directories: Bool
+    @Event browse: () -> Void
+    let messages: Bool
+    @Event act: (Int,Int) -> Void
+    @Event create: (String) -> Void
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch)
+        if (lab::tag_dialog(data.modal)) {
+            CategoryForm(id: data.tag_id, version: data.tag_revision, dialog: data.modal,
+                           ask_delete: { act(lab::ask_delete_tag,data.tag_id); },
+                           saved: { (i) => act(lab::tag_saved,i); }, cancel: { act(lab::panel,lab::none); })
+        } else if (data.modal == lab::navigation) {
+            if (data.in_public) {
+                PublisherList(data: data, height: std::min(h+40.f,338.f), choose: { (i) => act(lab::select_publisher,i); })
+            } else if (directories) {
+                NavigationList(data: data, dense: true, popup: true, height: std::min(h+40.f,338.f),
+                               select_area: { (area) => act(lab::go,area); })
+            } else {
+                CategoryList(height: std::min(h+40.f,338.f), active: data.area, version: data.tag_revision, report_scroll: false,
+                             select_area: { (i) => act(lab::go,i); }, edit: { (a,i) => act(a,i); },
+                             changed: { act(lab::tag_order,0); }, browse: { browse(); })
+            }
+        } else if (data.modal == lab::notices) {
+            NoticeCenter(data: data, h: h, messages: messages, act: { (a,i) => act(a,i); })
+        } else if (data.modal == lab::confirm_clip) {
+            ClipConfirmation(retention: data.prefs.retention, act: { (a,i) => act(a,i); })
+        } else if (data.modal == lab::upload_options) {
+            UploadOptions(data: data, act: { (a,i) => act(a,i); })
+        } else if (data.modal == lab::confirm_upload) {
+            DropConfirmation(data: data, act: { (a,i) => act(a,i); })
+        } else if (data.modal == lab::move_picker) {
+            MovePicker(data: data, h: h, act: { (a,i) => act(a,i); })
+        } else if (data.modal == lab::folder_info) {
+            FolderDetails(data: data, id: id)
+        } else if (data.modal == lab::new_folder) {
+            NewFolderForm(syncing: data.syncing, h: h, create: { (v) => create(v); })
+        } else {
+            RemoteFilePanel(data: data, id: id, h: h, act: { (a,i) => act(a,i); })
+        }
+    }
+}
+
+@View RemoteOverlay {
+    @Context daylight: Bool = false
+    let closing: Bool = false
+    let data: lab::Library
+    let h: Float
+    let id: Int
+    @Event act: (Int,Int) -> Void
+    @Event create: (String) -> Void
+    @State messages: Bool = false
+    let sidebar: Bool
+    @State switched: Bool = false
+    HomeOverlay(title: data.modal==lab::navigation && data.in_public ? "选择发布者" : lab::tag_dialog(data.modal) ? lab::tag_title(data.modal,data.tag_id) : remote_panel_title(data.modal), h: h, closing: closing,
+                width: data.modal==lab::tag_editor || data.modal==lab::move_picker ? 456.f : data.modal==lab::notices && (data.transfer_count || data.transfer_errors) ? 496.f : 406.f,
+                dismiss: { act(lab::panel,lab::none); }) {
+        RemotePanelBody(data: data, h: h, id: id, directories: sidebar!=switched, messages: messages, browse: { switched=!sidebar; },
+                        act: { (a,i) => act(a,i); }, create: { (v) => create(v); })
+        toolbar {
+            if (data.modal==lab::navigation && !data.in_public) {
+                LabAction(icon: sidebar!=switched ? lab::glyph_files(daylight) : lab::glyph_folder(daylight),
+                          title: sidebar!=switched ? "标签" : "目录与更多", small: true, on_click: { switched=!switched; })
+            } else if (data.modal==lab::notices && (data.transfer_count || data.transfer_errors)) {
+                NoticeTabs(count: data.transfer_count, unread: data.unread, messages: messages, choose: { (v) => messages=v; })
+                node { layout(grow: 1) }
+            }
+        }
+    }
+}
+
+@View NewFolderForm {
+    @Context daylight: Bool = false
+    let syncing: Bool
+    let h: Float
+    @Event create: (String) -> Void
+    @State name: String = ""
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: h < 320 ? 8 : 14)
+        RelayTextField(value: name, placeholder: "文件夹名称", size: 14.0f, background_color: home_bg(daylight),
+                       border_color: plain(), focus_color: home_accent(daylight), text_color: home_ink(daylight), placeholder_color: home_muted(daylight),
+                       on_change: { (v) => name=v; })
+        Row(gap: 8) {
+            LabAction(icon: lab::glyph_folder(true), title: "创建", bright: true, enabled: !name.empty() && !syncing, on_click: { create(name); })
+        }
+    }
+}
+
+@View RemoteFilePanel {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let id: Int
+    let h: Float
+    @Event act: (Int,Int) -> Void
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: h < 320 ? 8 : 14)
+        Text(content: lab::file(id).name, color: home_ink(daylight), weight: 600, size: 16.0f, max_lines: 1, overflow: .ellipsis)
+        if (data.in_public) {
+            Text(content: "发布者  ·  "+lab::file(id).remote.public_owner, color: home_muted(daylight), size: 14.f, max_lines: 2, overflow: .ellipsis)
+            Text(content: lab::file(id).size+"   ·   "+lab::file(id).time+" 发布   ·   "+data.lifetime(id), color: home_muted(daylight), size: 14.f, wrap: .word)
+            if (!lab::preview_allowed(id)) {
+                Text(content: "此文件存在风险，已禁用预览。", size: 14.f, color: home_warning(daylight))
+            }
+            LabAction(icon: lab::glyph_down(true), bright: true, title: "下载文件", enabled: !data.busy(),
+                      on_click: { act(lab::download,id); })
+        } else if (data.modal == lab::sharing) {
+            LinkActions(data: data, id: id, act: { (a,i) => act(a,i); })
+        } else if (data.modal == lab::confirm_publish) {
+            Text(content: "其他登录用户可以查看和下载文件。匿名发布会隐藏账号和头像，文件名和内容仍会公开。", color: home_muted(daylight), size: 14.f, wrap: .word)
+            Row(gap: 6) {
+                LabAction(icon: lab::glyph_back(daylight), title: "取消", small: true, on_click: { act(lab::panel,lab::none); })
+                LabAction(icon: lab::glyph_world(daylight), title: "不匿名发布", small: true, selected: true, enabled: !data.syncing, on_click: { act(lab::publish_named,id); })
+                LabAction(icon: lab::glyph_hide(true), title: "匿名发布", small: true, bright: true, enabled: !data.syncing, on_click: { act(lab::publish_anonymously,id); })
+            }
+        } else if (data.modal == lab::confirm_delete) {
+            Text(content: "删除后无法恢复，关联的链接也会失效。", color: home_muted(daylight), size: 14.0f)
+            Row(gap: 8) {
+                LabAction(icon: lab::glyph_back(daylight), title: "取消", selected: true, on_click: { act(lab::panel,lab::none); })
+                StationButton(label: "确认删除", kind: .destructive, enabled: !data.busy(), on_click: { act(lab::erase,id); })
+            }
+        } else {
+            Text(content: lab::directory_path(data.folder(id))+"   ·   "+lab::file(id).size+"   ·   "+data.lifetime(id), color: home_muted(daylight), size: 14.0f, max_lines: 2, overflow: .ellipsis)
+            Row(gap: 5) {
+                LabAction(icon: lab::glyph_time(daylight), small: true, selected: true, title: !lab::file(id).remote.persistent ? "长期保留" : "改为临时", on_click: { act(lab::retain,id); })
+                LabAction(icon: lab::glyph_world(daylight), small: true, selected: true, title: data.public_files[id] ? "收回公开" : "公开发布", enabled: !data.syncing && !data.busy(), on_click: { act(data.public_files[id] ? lab::withdraw_public : lab::publish,id); })
+                LabAction(icon: lab::glyph_trash(daylight), small: true, title: "删除", tilt: 15, on_click: { act(lab::ask_remove,id); })
+            }
+        }
+    }
+}
+
+@View LinkActions {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let id: Int
+    @Event act: (Int,Int) -> Void
+    @State copied: Int = -1
+    @State first: Int = 0
+    @State last: Int = 0
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, gap: 10, cross: .stretch)
+        if (data.shared[id]) {
+            RelayVirtualList(count: int(data.share_rows(id).size()), row_height: 56, gap: 6, height: 104, grow: 0,
+                             on_slice: { (a,b) => first=a; last=b; }) {
+                for (link in data.share_rows(id)) key(link.slot) slice(first,last) {
+                    node {
+                        layout(width: .fill, height: 56)
+                        linear(axis: .vertical, gap: 6, cross: .stretch)
+                        Text(content: link.url, size: 13.0f, max_lines: 1, overflow: .ellipsis, color: home_muted(daylight))
+                        Row(gap: 8) {
+                            LabAction(icon: lab::glyph_link(true), title: copied==link.slot ? "已复制" : "复制链接", bright: true, small: true,
+                                      on_click: { if(window.set_clipboard_text(link.url)) copied=link.slot; })
+                            LabAction(icon: lab::glyph_close(daylight), title: "撤销链接", small: true, enabled: !data.syncing,
+                                      on_click: { act(lab::revoke,link.slot); })
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(content: "持有链接的人可以下载此文件。", color: home_muted(daylight), size: 14.0f)
+            Row { LabAction(icon: lab::glyph_link(true), title: "创建并复制取件链接", enabled: !data.syncing, bright: true, on_click: { act(lab::create_link,id); }) }
+        }
+    }
+}

@@ -1,0 +1,177 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/elastic_rail.jmn"
+import "controls.jmn"
+import "timeline.jmn"
+import cpp "mini_icons.h"
+
+// Keep the pointer target stationary throughout the arrow's 480 ms gesture.
+@View WindowFlightTool {
+    let returning: Bool
+    let top: Bool = true
+    let span: Float = 34.f
+    @Event click: () -> Void
+    @State over: Bool = false
+    @State pressed: Bool = false
+    @State phase: Int = 0
+    @State action: Int = 0
+    Tooltip(text: returning ? "飞回主页" : "独立窗口", placement: top ? .bottom : .top, delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: span, height: span)
+            stack(h: .center, v: .center)
+            cursor(style: .hand)
+            input(on_click: { click(); }, on_state: { (h,p) =>
+                if (h && !over) { ++action; phase = 1; }
+                over = h; pressed = p;
+            })
+            for (ms in std::array{80,240,360,action_icon_ms()}) key(ms) {
+                node {
+                    layout(width: 0, height: 0)
+                    timer(enabled: phase != 0, delay_ms: ms, restart: action, on_timeout: {
+                        phase = ms == 80 ? 2 : ms == 240 ? 3 : ms == 360 ? 4 : 0;
+                    })
+                }
+            }
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .center, v: .center)
+                hit_test(policy: .none)
+                paint(color: over ? panel_hover() : pearl(0), radius: 10)
+                transform(scale_x: pressed ? .89f : over ? 1.06f : 1.f, scale_y: pressed ? .89f : over ? 1.06f : 1.f)
+                transition(default_motion: SpringSpec::snappy(), background_color: TweenSpec::ease_out(.13f))
+                Image(source: cine::flight_frame(), width: 20.f, height: 20.f, fit: .contain, radius: 0.f)
+                node {
+                    layout(width: 20, height: 20)
+                    image(source: cine::flight_arrow(returning), fit: .contain, radius: 0)
+                    transform(translate_x: (returning ? -2.5f : 2.5f)*cine::gesture(phase),
+                              translate_y: (returning ? 2.5f : -2.5f)*cine::gesture(phase))
+                    transition(default_motion: TweenSpec::ease_out(phase == 1 ? .08f : phase == 2 ? .16f : .12f))
+                }
+            }
+        }
+    }
+}
+
+// The focused player occupies only part of a window. Keep hover coordinates
+// local to its rail. A short viewport previews the time in the existing clock.
+@View MiniSeek {
+    let s: cine::State
+    let frames: Bool
+    let compact: Bool
+    @Event send: (Int,Float) -> Void
+    @Event grab: (Bool) -> Void
+    @State span: Float = 1.f
+    @State over: Bool = false
+    @State held: Bool = false
+    @State press_x: Float = 0.f
+    @State scrubbing: Bool = false
+    @State resume: Bool = false
+    @State reveal: Bool = false
+    @State cursor_x: Float = 0.f
+    @State visit: Int = 0
+    node {
+        // If the end time is hidden, reserve room for the right grab gutter.
+        layout(grow: 1, min_width: 0, height: 32, margin_right: compact ? relay::rail::grab_radius(false) : 0.f)
+        linear(axis: .horizontal, gap: 18, cross: .center)
+        Timecode(time: float((held || reveal) && !frames ? s.duration*cursor_x/span : s.position),
+                 accent: (held || reveal) && !frames)
+        node {
+            layout(grow: 1, min_width: 0, height: 32, on_resize: { (w,h) => span = std::max(1.f,w); })
+            stack(h: .start, v: .center)
+            hover_within(on_change: { (h) => over = h; reveal = false; if (h) ++visit; })
+            timer(enabled: over && !reveal && !held, delay_ms: hover_delay_ms(), restart: visit,
+                  on_timeout: { reveal = over; })
+            ElasticRail(span: span, value: cine::ratio(s.position,s.duration), timeline: true,
+                        tint: signal(), grip: signal(), enabled: s.ready && s.duration > 0,
+                        scan: { (x,left,top) =>
+                            cursor_x = x;
+                            if (held && std::abs(x-press_x) >= 2.f) scrubbing = true;
+                        },
+                        grab: { (down) =>
+                            held = down;
+                            grab(down);
+                            if (down) {
+                                press_x = cursor_x;
+                                resume = s.playing;
+                                if (resume) send(cine::toggle,0);
+                            } else {
+                                scrubbing = false;
+                                if (resume && !s.playing) send(cine::toggle,0);
+                                resume = false;
+                            }
+                        },
+                        change: { (ratio) => send(cine::seek,float(s.duration*ratio)); }) {
+                if (s.mark_a >= 0) {
+                    node {
+                        layout(width: s.mark_b < 0 ? 2.f : std::max(2.f,span*cine::ratio(s.mark_b-s.mark_a,s.duration)), height: 10)
+                        paint(color: Color(1,0.78,0.34,0.95), radius: 3)
+                        transform(translate_x: span*cine::ratio(s.mark_a,s.duration))
+                    }
+                }
+                if (over && !held) {
+                    node {
+                        layout(width: 2, height: 13)
+                        paint(color: pearl(.8f), radius: 1)
+                        transform(translate_x: cursor_x-1.f)
+                    }
+                }
+            }
+            if (frames && (scrubbing || reveal)) {
+                // Leave 150 DIP below the frame for the bilingual caption band
+                // and the deck. Never move the captions for a seek.
+                node {
+                    layout(width: 174, height: 125)
+                    hit_test(policy: .none)
+                    transform(translate_x: std::clamp(cursor_x-87.f,-48.f,std::max(-48.f,span-110.f)),
+                              translate_y: -220.f)
+                    FramePeek(time: float(s.duration*cursor_x/span), precise: false, box: cine::PeekLayout{0.f,125.f})
+                }
+            }
+        }
+        if (!compact) { Timecode(time: float(s.duration), quiet: true) }
+    }
+}
+
+@View MiniDeck {
+    let awake: Bool
+    let focused: Bool
+    let s: cine::State
+    let width: Float
+    let height: Float
+    @Event send: (Int,Float) -> Void
+    @Event expand: () -> Void
+    @Event detach: () -> Void
+    @Event hold: (Bool) -> Void
+    @State inside: Bool = false
+    @State grabbed: Bool = false
+    node {
+        layout(width: .fill, height: .fill, pad_bottom: height < 230 || width < 380 ? 8 : 14)
+        stack(h: .center, v: .end)
+        hit_test(policy: .passthrough)
+        PlaybackBar(awake: awake, bottom_extent: height < 230 || width < 380 ? 52.f : 68.f,
+                    hold: { (h) => inside = h; hold(h || grabbed); }) {
+            node {
+                layout(width: std::min(640.f,width-(width < 380 ? 16.f : 36.f)), height: height < 230 || width < 380 ? 44 : 54)
+                stack(h: .center, v: .center)
+                hit_test(policy: .opaque)
+                PlayerBackdrop(radius: width < 380 ? 14 : 17)
+                node {
+                    layout(width: .fill, height: .fill, pad_x: width < 380 ? 7 : 10)
+                    linear(axis: .horizontal, gap: width < 380 ? 3 : 7, cross: .center)
+                    Play(playing: s.playing, size: width < 380 ? 30 : 34, click: { send(cine::toggle,0); })
+                    MiniSeek(s: s, compact: width < 355, frames: width >= 420 && height >= 310,
+                             send: { (a,v) => send(a,v); }, grab: { (g) => grabbed = g; hold(g || inside); })
+                    if (width >= 490) {
+                        DividerLine()
+                        Sound(s: s, span: 34, click: { send(cine::mute,0); })
+                    }
+                    WindowFlightTool(returning: false, span: width < 380 ? 30 : 34, top: false, click: { detach(); })
+                    Tool(id: focused ? cine::immerse : window.is_fullscreen() ? cine::shrink : cine::expand,
+                         hint: focused ? "沉浸播放   F" : window.is_fullscreen() ? "退出全屏   Esc" : "进入全屏   F",
+                         size: 20, span: width < 380 ? 30 : 34, click: { expand(); })
+                }
+            }
+        }
+    }
+}

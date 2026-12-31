@@ -1,0 +1,348 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "../../ui/station_style.jmn"
+import "speaker.jmn"
+import "../../ui/elastic_rail.jmn"
+import cpp "player.h"
+
+func pearl(a: Float) -> Color { return Color(1,1,1,a); }
+func panel_ink() -> Color { return dark_surface(); }
+func panel_muted() -> Color { return dark_muted(); }
+func panel_hover() -> Color { return Color(0.177,0.223,0.343,1); }
+func console_width() -> Float { return 334.f; }
+func console_height(compact: Bool) -> Float { return compact ? 218.f : 266.f; }
+func console_slide() -> TweenSpec { return TweenSpec::bezier(0.34f,0.15f,0.86f,0.26f,1.16f); }
+func console_page_motion() -> TweenSpec { return TweenSpec::bezier(0.34f,0.16f,0.88f,0.25f,1.08f); }
+func console_fade() -> TweenSpec { return TweenSpec::ease_out(0.16f); }
+
+// Match the clearance motion of the captions in both directions.
+func player_edge_motion() -> TweenSpec {
+    return TweenSpec::bezier(0.39f,0.10f,0.0f,0.24f,1.0f);
+}
+
+// Mount for the opening spring and keep the body mounted during dismissal.
+// The host positions the anchor and turns off hit testing as soon as it closes.
+func player_popup_exit_ms() -> Int { return 195; }
+@View PlayerPopup {
+    let closing: Bool
+    let pivot: Float
+    @Content children
+    @State entered: Bool = false
+    node {
+        stack(h: .center, v: .center)
+        timer(enabled: !entered, on_timeout: { entered = true; })
+        layer(opacity: entered && !closing ? 1.f : 0.f)
+        transform(pivot_x: pivot, pivot_y: 1.f,
+                  translate_y: entered && !closing ? 0 : 9,
+                  scale_x: entered && !closing ? 1.f : .87f, scale_y: entered && !closing ? 1.f : .76f)
+        transition(default_motion: closing ? SpringSpec{1050.f,30.f,1.f} : SpringSpec{620.f,28.f,1.f},
+                   opacity: closing ? TweenSpec::ease_out(.135f,.055f) : TweenSpec::ease_out(.115f))
+        children()
+    }
+}
+
+// Give all playback bars the same reveal. Their measured width and time
+// coordinates stay fixed, including during resize and idle wake-up.
+@View PlaybackBar {
+    let awake: Bool
+    let bottom_extent: Float
+    let concealed: Bool = false
+    @Event hold: (Bool) -> Void
+    @Content controls
+    @State mounted: Bool = false
+    node {
+        stack(h: .center, v: .center)
+        hover_within(on_change: { (h) => hold(h); })
+        hit_test(policy: !awake || concealed ? .none : .passthrough)
+        transform(translate_y: mounted && awake ? 0.f : bottom_extent)
+        transition(translate_y: player_edge_motion())
+        timer(enabled: !mounted, on_timeout: { mounted = true; })
+        node {
+            stack(h: .center, v: .center)
+            layer(opacity: mounted && !concealed ? 1.f : 0.f)
+            transform(pivot_y: 0.5f, scale_y: mounted && awake && !concealed ? 1.f : 0.78f)
+            transition(scale_y: SpringSpec{460.f,22.f,1.f}, opacity: TweenSpec::ease_out(0.2f))
+            controls()
+        }
+    }
+}
+
+@View PlayerBackdrop {
+    let radius: Float
+    let concealed: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        shadow(color: Color(0,0.01,0.055,0.38), radius: radius, blur: 19, offset_y: 8)
+        paint(color: panel_ink(), radius: radius)
+        border(color: Color(0.54,0.61,0.81,0.24), width: 1, radius: radius)
+        hit_test(policy: .none)
+        layer(opacity: concealed ? 0.f : 1.f)
+        transition(opacity: console_fade())
+    }
+}
+
+@View PlayerSurface {
+    let width: Float
+    let height: Float
+    let radius: Float
+    @Content children
+    node {
+        layout(width: width, height: height)
+        stack(h: .center, v: .center)
+        hit_test(policy: .opaque)
+        PlayerBackdrop(radius: radius)
+        children()
+    }
+}
+
+@View PlayerGlyph {
+    let id: Int
+    let size: Float
+    let inverse: Bool
+    let action: Int
+    @State phase: Int = 1
+    @State done: Int = 0
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        for (ms in std::array{80,240,360,action_icon_ms()}) key(ms) {
+            node {
+                layout(width: 0, height: 0)
+                timer(enabled: action != done, delay_ms: ms, on_timeout: {
+                    if (ms == action_icon_ms()) { done = action; phase = 1; }
+                    else phase = ms == 80 ? 2 : ms == 240 ? 3 : 4;
+                })
+            }
+        }
+        node {
+            layout(width: size, height: size)
+            image(source: cine::glyph(id,inverse), fit: .contain, radius: 0)
+            transform(translate_x: cine::nudge(id)*cine::gesture(action == done ? 0 : phase),
+                      rotation_deg: cine::spin(id)*cine::gesture(action == done ? 0 : phase),
+                      scale_x: 1.0f+0.13f*cine::gesture(action == done ? 0 : phase),
+                      scale_y: 1.0f+0.13f*cine::gesture(action == done ? 0 : phase))
+            transition(default_motion: TweenSpec::ease_out(phase == 1 ? 0.08f : phase == 2 ? 0.16f : 0.12f))
+        }
+    }
+}
+
+@View Tool {
+    let id: Int = -1
+    let sound_level: Int = -1
+    let tension: Float = 0.f
+    let label: String = ""
+    let hint: String
+    let span: Float = 38.0f
+    let size: Float = 22.0f
+    let bright: Bool = false
+    let active: Bool = false
+    let enabled: Bool = true
+    let top: Bool = false
+    @Event click: () -> Void
+    @State over: Bool = false
+    @State down: Bool = false
+    @State action: Int = 0
+    Tooltip(text: hint, placement: top ? .bottom : .top, delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: span, height: label.empty() ? span : 32)
+            stack(h: .center, v: .center)
+            paint(color: bright ? (over ? Color(0.85,1,0.68,1) : signal()) : active ? signal() : over && enabled ?
+                        (id == cine::close_window ? Color(0.85,0.18,0.25,0.86) : panel_hover()) : pearl(0.0f), radius: bright ? span/2 : 11)
+            transform(scale_x: down ? 0.89f : over && enabled ? 1.06f : 1.0f, scale_y: down ? 0.89f : over && enabled ? 1.06f : 1.0f)
+            transition(default_motion: SpringSpec::snappy(), background_color: TweenSpec::ease_out(0.13f))
+            cursor(style: enabled ? .hand : .arrow)
+            input(on_state: { (h,p) =>
+                      if ((enabled || sound_level >= 0) && h && !over) ++action;
+                      over = h; down = enabled && p;
+                  }, on_click: { if (enabled) click(); })
+            if (sound_level >= 0) {
+                SpeakerGlyph(size: size, level: sound_level, trigger: action*4+sound_level, tension: tension)
+            } else if (label.empty()) {
+                PlayerGlyph(id: id, inverse: bright || active, size: size, action: action)
+            } else {
+                Text(content: label, color: bright || active ? midnight() : white_ink(), size: 14.0f, weight: 600)
+            }
+        }
+    }
+}
+
+@View ModeTab {
+    let index: Int
+    let chosen: Bool
+    let width: Float
+    @Event select: () -> Void
+    @State hot: Bool = false
+    @State action: Int = 0
+    node {
+        layout(width: width, height: 34)
+        linear(axis: .horizontal, main: .center, cross: .center, gap: 7)
+        paint(color: pearl(hot && !chosen ? 0.12f : 0.0f), radius: 11)
+        cursor(style: .hand)
+        input(on_click: { select(); }, on_state: { (h,p) => if (h && !hot) ++action; hot = h; })
+        PlayerGlyph(id: cine::capsule+index, inverse: chosen, size: 18, action: action)
+        Text(content: index == 0 ? "轻盈" : index == 1 ? "分岛" : "精控", size: 14.0f, weight: 600,
+             color: chosen ? midnight() : white_ink())
+    }
+}
+
+@View ModePicker {
+    let mode: Int
+    let cell: Float
+    @Event choose: (Int) -> Void
+    PlayerSurface(width: cell*3+10, height: 44, radius: 15) {
+        node {
+            layout(width: cell*3, height: 34)
+            stack(h: .start, v: .center)
+            node {
+                layout(width: cell, height: 34)
+                paint(color: white_ink(), radius: 11)
+                transform(translate_x: cell*mode)
+                transition(translate_x: SpringSpec::snappy())
+            }
+            node {
+                linear(axis: .horizontal)
+                for (i in std::array{0,1,2}) key(i) {
+                    ModeTab(index: i, chosen: mode == i, width: cell, select: { choose(i); })
+                }
+            }
+        }
+    }
+}
+
+@View Timecode {
+    let time: Float
+    let precise: Bool = false
+    let quiet: Bool = false
+    let accent: Bool = false
+    node {
+        text(content: cine::stamp(time,precise), size: precise ? 15.0f : 14.0f, weight: 600, family: "Consolas",
+             color: accent ? signal() : quiet ? panel_muted() : white_ink())
+    }
+}
+
+@View DividerLine {
+    node { layout(width: 1, height: 20) paint(color: pearl(0.21f)) }
+}
+
+@View Play {
+    let playing: Bool
+    let size: Float = 46.0f
+    @Event click: () -> Void
+    Tool(id: playing ? cine::pause_icon : cine::play_icon, bright: true, span: size, size: size*0.5f,
+         hint: playing ? "暂停   Space" : "播放   Space", click: { click(); })
+}
+
+@View Jump {
+    let forward: Bool
+    let large: Bool = false
+    @Event click: () -> Void
+    Tool(id: forward ? cine::ahead5 : cine::back5, size: large ? 31 : 24, span: large ? 50 : 38,
+         hint: forward ? "快进 5 秒   →" : "快退 5 秒   ←", click: { click(); })
+}
+
+@View Sound {
+    let s: cine::State
+    let tension: Float = 0.f
+    let span: Float = 38.f
+    @Event click: () -> Void
+    Tool(sound_level: cine::speaker_level(s), tension: tension, enabled: s.audio, size: 21, span: span,
+         hint: !s.audio ? "这段视频没有可用音轨" : s.muted ? "取消静音   M" : "静音   M", click: { click(); })
+}
+
+@View Speed {
+    let rate: Float
+    let active: Bool
+    @Event show: () -> Void
+    Tool(label: cine::multiplier(rate), span: 52, active: active,
+         hint: active ? "" : "播放速度   [  ]", click: { show(); })
+}
+
+@View ConsoleButton {
+    let active: Bool
+    @Event show: () -> Void
+    Tool(id: cine::adjustments, size: 21, active: active,
+         hint: active ? "" : "播放控制台   C", click: { show(); })
+}
+
+// A pointer-only volume control leaves transport shortcuts on the theater.
+// Gain changes never unmute an explicitly muted file.
+@View ValueBar {
+    let value: Float
+    let span: Float = 86.0f
+    let hint: String = ""
+    let accent: Bool = false
+    let centered: Bool = false
+    @Event change: (Float) -> Void
+    @Event strain: (Float) -> Void
+    @Event grab: (Bool) -> Void
+    Tooltip(text: hint, delay_ms: hover_delay_ms()) {
+            ElasticRail(span: span, value: value, centered: centered,
+                        tint: accent ? signal() : white_ink(), grip: accent ? signal() : white_ink(),
+                    change: { (v) => change(v); }, strain: { (v) => strain(v); }, grab: { (v) => grab(v); })
+    }
+}
+
+@View SegmentPicker {
+    let width: Float
+    let height: Float
+    let first: String
+    let middle: String
+    let last: String
+    let selected: Int
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: width, height: height, pad: 3)
+        stack(h: .start, v: .center)
+        paint(color: midnight(), radius: 11)
+        node {
+            layout(width: (width-6)/3, height: .fill)
+            paint(color: Color(0.18,0.25,0.26,1), radius: 8)
+            transform(translate_x: (width-6)*selected/3)
+            transition(translate_x: SpringSpec::snappy())
+        }
+        Row(height: .fill) {
+            for (i in std::array{0,1,2}) key(i) {
+                SegmentChoice(width: (width-6)/3, label: i == 0 ? first : i == 1 ? middle : last,
+                              active: selected == i, choose: { choose(i); })
+            }
+        }
+    }
+}
+
+@View SegmentChoice {
+    let width: Float
+    let label: String
+    let active: Bool
+    @Event choose: () -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    node {
+        layout(width: width, height: .fill)
+        stack(h: .center, v: .center)
+        cursor(style: .hand)
+        paint(color: over && !active ? panel_hover() : pearl(0), radius: 8)
+        input(on_state: { (h,p) => over = h; held = p; }, on_click: { choose(); })
+        transform(scale_x: held ? 0.93f : 1.f, scale_y: held ? 0.93f : 1.f)
+        transition(default_motion: SpringSpec::snappy(), background_color: TweenSpec::ease_out(0.12f))
+        Text(content: label, color: active ? signal() : over ? white_ink() : panel_muted(), size: 12.5f, weight: 600)
+    }
+}
+
+@View VolumeBar {
+    let s: cine::State
+    @Event send: (Int,Float) -> Void
+    // Local to this pair: the same volume may also appear in the toolbar.
+    @State tension: Float = 0.f
+    Row(gap: 6) {
+        Sound(s: s, tension: tension, click: { send(cine::mute,0); })
+        ValueBar(value: float(s.volume), hint: std::string("音量  ")+std::to_string(int(s.volume*100+0.5))+"%",
+                 change: { (v) => send(cine::gain,v); }, strain: { (v) => tension = v; })
+    }
+}
+
+@View Screen {
+    @Event change: () -> Void
+    Tool(id: window.is_fullscreen() ? cine::shrink : cine::expand,
+         hint: window.is_fullscreen() ? "退出全屏   Esc" : "进入全屏   F", click: { change(); })
+}

@@ -1,0 +1,15 @@
+import "std"
+
+// The complete music player moves as one unit. The host supplies every
+// visual layer, including any overlays, inside this transparent rectangle.
+@View MusicPlayerFrame {
+    @Content children
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        paint(color: Color(0,0,0,0), radius: 0)
+        clip(radius: 0)
+        hit_test(policy: .passthrough)
+        children()
+    }
+}

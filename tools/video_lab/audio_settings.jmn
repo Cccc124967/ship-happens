@@ -1,0 +1,199 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "../../ui/relay_switch.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/virtual_list.jmn"
+import "controls.jmn"
+import "speaker.jmn"
+import "caption_settings.jmn"
+import cpp "audio_settings.h"
+
+@View AudioSelector {
+    let output: Bool
+    let title: String
+    let compact: Bool
+    let enabled: Bool
+    @Event open: () -> Void
+    @State action: Int = 0
+    node {
+        layout(height: compact ? 30 : 34)
+        linear(axis: .horizontal, gap: 8, cross: .center)
+        hover_within(on_change: { (h) => if (enabled && h) ++action; })
+        PlayerGlyph(id: output ? cine::headphones : cine::audio_icon, inverse: false, size: 17, action: action)
+        Text(content: output ? "输出设备" : "音轨", size: 13.5f, color: white_ink())
+        node { layout(grow: 1) }
+        TrackButton(title: title, hint: title, span: 199, id: enabled ? cine::down_arrow : -1,
+                    compact: compact, enabled: enabled, choose: { open(); })
+    }
+}
+
+@View AudioGain {
+    let s: cine::State
+    let compact: Bool
+    @Event send: (Int,Float) -> Void
+    @State tension: Float = 0.f
+    @State over: Bool = false
+    @State down: Bool = false
+    node {
+        layout(height: compact ? 28 : 32)
+        linear(axis: .horizontal, gap: 8, cross: .center)
+        node {
+            layout(width: 58)
+            Text(content: "音量", size: 13.5f, color: white_ink())
+        }
+        Sound(s: s, span: compact ? 28 : 32, tension: tension, click: { send(cine::mute,0); })
+        ValueBar(value: float(s.volume), span: compact ? 156 : 152, accent: true,
+                 strain: { (v) => tension = v; }, change: { (v) => send(cine::gain,v); })
+        Tooltip(text: "恢复默认音量", delay_ms: hover_delay_ms()) {
+            node {
+                layout(width: 40, height: 28)
+                stack(h: .end, v: .center)
+                cursor(style: .hand)
+                input(on_state: { (h,p) => over = h; down = p; }, on_click: { send(cine::gain,0.65f); })
+                transform(scale_x: down ? 0.92f : 1.f, scale_y: down ? 0.92f : 1.f)
+                transition(default_motion: SpringSpec::snappy())
+                Text(content: std::to_string(int(s.volume*100+0.5))+"%", size: 13.f, weight: 600, family: "Consolas",
+                     color: over ? white_ink() : panel_muted())
+            }
+        }
+    }
+}
+
+@View AudioOptions {
+    let s: cine::State
+    let compact: Bool
+    @Event open: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    @State action: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch, main: .center, gap: compact ? 2 : 6)
+        AudioSelector(output: false, title: cine::audio_choice_label(s,false), compact: compact,
+                      enabled: s.audio && !s.audio_busy && !s.audio_tracks.empty(), open: { open(cine::select_audio); })
+        if (s.audio) {
+            AudioSelector(output: true, title: cine::audio_choice_label(s,true), compact: compact,
+                          enabled: !s.audio_busy && !s.outputs.empty(), open: { open(cine::select_output); })
+            AudioGain(s: s, compact: compact, send: { (a,v) => send(a,v); })
+            node {
+                layout(height: compact ? 29 : 32)
+                linear(axis: .horizontal, cross: .center)
+                Text(content: "淡入淡出", size: 13.5f, color: white_ink())
+                node { layout(grow: 1) }
+                SegmentPicker(width: 240, height: compact ? 29 : 32, first: "关闭", middle: "150 ms", last: "300 ms",
+                              selected: s.fade_ms/150, choose: { (i) => send(cine::fade,float(i*150)); })
+            }
+            node {
+                layout(height: 32)
+                linear(axis: .horizontal, cross: .center, gap: 8)
+                hover_within(on_change: { (h) => if (h) ++action; })
+                PlayerGlyph(id: cine::guard_icon, inverse: false, size: 17, action: action)
+                Text(content: "设备断连时静音", size: 13.5f, color: white_ink())
+                node { layout(grow: 1) }
+                RelaySwitch(checked: s.mute_on_loss, label: s.mute_on_loss ? "已开启" : "已关闭", compact: true,
+                            focusable: false, on_change: { (v) => send(cine::guard_output,v ? 1.f : 0.f); })
+            }
+        } else {
+            node {
+                layout(grow: 1)
+                linear(axis: .vertical, main: .center, cross: .center, gap: 8)
+                SpeakerGlyph(size: 19, level: 0, trigger: 0, tension: 0.f)
+                Text(content: "当前视频没有音轨", size: 13.f, color: panel_muted())
+            }
+        }
+    }
+}
+
+@View AudioChoice {
+    let title: String
+    let selected: Bool
+    let compact: Bool
+    let animate: Bool
+    let delay: Int
+    @Event pick: () -> Void
+    @State shown: Bool = false
+    node {
+        layout(width: .fill, height: compact ? 30 : 34)
+        stack(h: .start, v: .center)
+        timer(enabled: animate && !shown, delay_ms: delay, on_timeout: { shown = true; })
+        transform(translate_y: !animate || shown ? 0 : 5)
+        layer(opacity: !animate || shown ? 1.f : 0.f)
+        transition(translate_y: SpringSpec::snappy(), opacity: TweenSpec::ease_out(0.15f))
+        TrackButton(title: title, hint: title, span: 296, active: selected, compact: compact,
+                    id: selected ? cine::check : -1, choose: { pick(); })
+    }
+}
+
+@View AudioList {
+    let s: cine::State
+    let compact: Bool
+    let output: Bool
+    @Event back: () -> Void
+    @Event pick: (Int) -> Void
+    @State first: Int = 0
+    @State last: Int = 0
+    @State entering: Bool = true
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: compact ? 4 : 6)
+        TrackButton(title: output ? "选择输出设备" : "选择音轨", hint: "返回音频设置",
+                    span: 306, id: cine::left_arrow, compact: compact, accent: true, choose: { back(); })
+        RelayVirtualList(count: int((output ? s.outputs : s.audio_tracks).size()),
+                         row_height: compact ? 30 : 34, gap: compact ? 3 : 6,
+                         on_slice: { (a,b) =>
+                             // Only the first populated slice gets the console's entrance stagger.
+                             if (last > first && (first != a || last != b)) entering = false;
+                             first = a; last = b;
+                         }) {
+            for (item in (output ? s.outputs : s.audio_tracks).rows()) key(item.id) slice(first,last) {
+                AudioChoice(title: item.name, compact: compact, animate: entering, selected: item.id == (output ? s.output_id : s.audio_track),
+                            delay: cine::audio_choice_row(s,output,item.id)*item_stagger_ms(), pick: { pick(item.id); })
+            }
+        }
+    }
+}
+
+// Keep the list switch local to this page. The console owns the first
+// entrance and the outer geometry, including the fixed tab row.
+@View AudioPane {
+    let s: cine::State
+    let compact: Bool
+    let page: Int
+    let animate: Bool
+    @Event navigate: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    @State mounted: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: animate && !mounted, on_timeout: { mounted = true; })
+        layer(opacity: !animate || mounted ? 1.f : 0.f)
+        transform(translate_x: !animate || mounted ? 0 : page == 0 ? -17 : 17)
+        transition(translate_x: console_page_motion(), opacity: console_fade())
+        if (page == 0) {
+            AudioOptions(s: s, compact: compact, open: { (p) => navigate(p); }, send: { (a,v) => send(a,v); })
+        } else {
+            AudioList(s: s, compact: compact, output: page == cine::select_output,
+                      back: { navigate(0); }, pick: { (id) =>
+                          if (!s.audio_busy && id != (page == cine::select_output ? s.output_id : s.audio_track))
+                              send(page,float(id));
+                          navigate(0);
+                      })
+        }
+    }
+}
+
+@View AudioSettings {
+    let s: cine::State
+    let compact: Bool
+    @Event send: (Int,Float) -> Void
+    @State page: Int = 0
+    @State visited: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        for (p in std::array{s.audio ? page : 0}) key(p) {
+            AudioPane(s: s, compact: compact, page: p, animate: visited,
+                      navigate: { (next) => visited = true; page = next; }, send: { (a,v) => send(a,v); })
+        }
+    }
+}

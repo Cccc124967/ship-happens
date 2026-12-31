@@ -1,0 +1,75 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "../../ui/elastic_rail.jmn"
+import cpp "player.h"
+
+// The outer wave starts 45 ms behind the inner wave, then catches up at
+// 240 ms. Both settle on the same 480 ms beat as the other action icons.
+func speaker_motion(phase: Int, outer: Bool) -> TweenSpec {
+    if (phase == 2 && outer) return TweenSpec::ease_out(0.115f,0.045f);
+    return TweenSpec::ease_out(phase == 1 ? 0.08f : phase == 2 ? 0.16f : 0.12f);
+}
+
+@View SpeakerWave {
+    let outer: Bool
+    let visible: Bool
+    let phase: Int
+    node {
+        layout(width: .fill, height: .fill)
+        image(source: cine::glyph(outer ? cine::wave_outer : cine::wave_inner), fit: .contain, radius: 0)
+        layer(opacity: !visible ? 0.0f : phase == 1 ? 0.46f : 1.0f)
+        transform(translate_x: visible ? (outer ? 2.0f : 0.9f)*cine::gesture(phase) : -2.0f,
+                  scale_y: visible ? 1.0f+0.28f*cine::gesture(phase) : 0.3f)
+        transition(default_motion: speaker_motion(phase,outer))
+    }
+}
+
+@View SpeakerGlyph {
+    let size: Float
+    let tension: Float
+    let level: Int
+    let trigger: Int
+    @State last: Int = -1
+    @State phase: Int = 0
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        // Anchor the back of the cone. The 480 ms gesture still runs on
+        // the individual SVG layers, independent of the drag and release.
+        transform(pivot_x: 0.12f, scale_x: 1.f+0.20f*tension, scale_y: 1.f-0.14f*tension)
+        transition(default_motion: rail_response(tension))
+        // Mount at rest. Hover, M and changes to the visible wave count
+        // share one clock. A new input cancels any outstanding cue times.
+        timer(enabled: last != trigger, restart: trigger, on_timeout: {
+            phase = last < 0 && trigger < 4 ? 0 : 1;
+            last = trigger;
+        })
+        for (cue in std::array{80,240,360,action_icon_ms()}) key(cue) {
+            node {
+                layout(width: 0, height: 0)
+                timer(enabled: phase != 0, restart: last, delay_ms: cue, on_timeout: {
+                    phase = cue == 80 ? 2 : cue == 240 ? 3 : cue == 360 ? 4 : 0;
+                })
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            image(source: cine::glyph(cine::cone), fit: .contain, radius: 0)
+            transform(pivot_x: 0.30f, translate_x: (level == 1 ? 4.0f : 0.0f)-cine::gesture(phase),
+                      scale_x: 1.0f+0.16f*cine::gesture(phase), scale_y: 1.0f+0.12f*cine::gesture(phase))
+            transition(default_motion: speaker_motion(phase,false))
+        }
+        SpeakerWave(outer: false, visible: level >= 2, phase: phase)
+        SpeakerWave(outer: true, visible: level >= 3, phase: phase)
+        node {
+            layout(width: .fill, height: .fill)
+            image(source: cine::glyph(cine::mute_cross), fit: .contain, radius: 0)
+            layer(opacity: level == 0 ? 1.0f : 0.0f)
+            transform(pivot_x: 19.0f/24.0f, rotation_deg: level == 0 ? 30.0f*cine::gesture(phase) : -64.0f,
+                      scale_x: level == 0 ? 1.0f+0.27f*cine::gesture(phase) : 0.32f,
+                      scale_y: level == 0 ? 1.0f+0.27f*cine::gesture(phase) : 0.32f)
+            transition(default_motion: speaker_motion(phase,false))
+        }
+    }
+}

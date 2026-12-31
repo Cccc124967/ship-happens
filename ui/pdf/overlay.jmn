@@ -1,0 +1,20 @@
+import "std"
+import cpp "window_chrome.h"
+import "../viewer_frame.jmn"
+import "viewer.jmn"
+import cpp "reader.h"
+import cpp "pdf_source.h"
+
+@View PdfOverlay {
+    let file: relaypdf::Source
+    let reduced: Bool = false
+    @Event expand: (Float) -> Void
+    @Event closed: () -> Void
+    @State closing: Bool = false
+    ViewerFrame(closing: closing, reduced: reduced, expand: { (v) => expand(v); }, closed: { closed(); }) {
+        PdfReader(file: file.path, preview_title: file.title, embedded: true, leave: {
+            station::leave_fullscreen(window);
+            closing = true;
+        })
+    }
+}

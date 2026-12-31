@@ -1,0 +1,55 @@
+import "std"
+import "controls.jmn"
+import "../../ui/modal_sheet.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/window_chrome.jmn"
+import cpp "catalog.h"
+
+// The settings and quick-preview sheets already own their window portals.
+func home_overlay_active(panel: Int) -> Bool {
+    return panel != lab::none && panel != lab::preferences && panel != lab::quick_view;
+}
+
+// The owner stays inside HomeFrame.content. The portal paints past its clip
+// and margins and traps pointer and keyboard input across the whole window.
+@View HomeOverlay {
+    @Context daylight: Bool = false
+    @Context blur: Float = 0.f
+    let title: String
+    let h: Float
+    let width: Float = 406.f
+    let focus_request: Int = 1
+    let closing: Bool = false
+    @Event dismiss: () -> Void
+    @Content default children
+    @Content toolbar { }
+    @State ready: Bool = false
+    RelaySheet(width: std::min(width,window.width()-32.f), softness: blur, ready: ready, closing: closing, blocked: false,
+               surface: daylight ? white_ink() : Color(0.113,0.138,0.226,0.99), outline: Color(0.52,0.58,0.75,0.34),
+               present: { ready=true; }, cancel: { dismiss(); }) {
+        node {
+            layout(width: .fill, pad_x: 19, pad_y: h < 320 ? 10 : 18)
+            linear(axis: .vertical, cross: .stretch, gap: h < 320 ? 8 : 14)
+            input(enabled: !closing)
+            focus(tab_index: -1, request: ready ? focus_request : 0)
+            node {
+                layout(width: .fill, height: 34)
+                linear(axis: .horizontal, cross: .center)
+                Text(content: title, color: home_ink(daylight), weight: 700, size: 19.f)
+                node { layout(grow: 1) }
+                toolbar()
+                LabAction(icon: lab::glyph_close(daylight), hint: "关闭   Esc", small: true, tilt: 28, lift: 0, on_click: { dismiss(); })
+            }
+            children()
+        }
+        // RelayCaption yields its window controls to the modal focus scope.
+        controls {
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .horizontal, main: .end, cross: .start)
+                hit_test(policy: .passthrough)
+                WindowControls(inverse: !daylight, pinnable: true)
+            }
+        }
+    }
+}

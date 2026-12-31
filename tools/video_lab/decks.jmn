@@ -1,0 +1,264 @@
+import "std"
+import "controls.jmn"
+import "timeline.jmn"
+import "panels.jmn"
+import cpp "player.h"
+import cpp "console_settings.h"
+
+// Use the very same width for each toolbar and its attached panel. Resizing
+// moves them together without tweening the layout itself.
+func deck_span(mode: Int, width: Float) -> Float {
+    if (mode == 0) return std::min(width-50.0f,836.0f);
+    if (mode == 1) return std::min(width-76.0f,1130.0f);
+    return std::min(width-48.0f,1180.0f);
+}
+
+func rate_inset(mode: Int, span: Float) -> Float {
+    return mode == 0 ? 112.0f : mode == 1 ? 44.0f : span*0.5f - 127.0f;
+}
+
+// Window-local edge of the free space over the track, including a small gap.
+func peek_limit(panel: Int, mode: Int, viewport: Float, span: Float) -> Float {
+    if (panel == cine::no_panel) return viewport;
+    const float inset = panel == cine::console_panel ? console_width() : rate_inset(mode,span)+146.0f;
+    return (viewport+span)*0.5f-inset-12.0f;
+}
+
+func rail_height(compact: Bool) -> Float { return compact ? 110.0f : 126.0f; }
+
+@View AttachedPanel {
+    let prefs: cine::ConsolePrefs
+    let mode: Int
+    let span: Float
+    let panel: Int
+    let s: cine::State
+    let compact: Bool
+    @Event show: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    @State last: Int = 0
+    node {
+        layout(width: span, height: .fill, pad_bottom: mode == 0 ? 86 : mode == 1 ? 64 : rail_height(compact)+12)
+        stack(h: .end, v: .end)
+        hit_test(policy: panel == cine::no_panel ? .none : .passthrough)
+        timer(enabled: last != panel, restart: panel, delay_ms: panel == cine::no_panel ? player_popup_exit_ms() : 0,
+              on_timeout: { last = panel; })
+        if (panel != cine::no_panel || last != cine::no_panel) {
+            for (kind in std::array{panel != cine::no_panel ? panel : last}) key(kind) {
+                PanelBody(prefs: prefs, kind: kind, span: span, closing: panel == cine::no_panel, mode: mode, compact: compact, s: s,
+                          show: { (p) => show(p); }, send: { (a,v) => send(a,v); })
+            }
+        }
+    }
+}
+
+@View PanelBody {
+    let prefs: cine::ConsolePrefs
+    let mode: Int
+    let span: Float
+    let kind: Int
+    let closing: Bool
+    let s: cine::State
+    let compact: Bool
+    @Event show: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    node {
+        layout(pad_right: kind == cine::console_panel ? 0 : rate_inset(mode,span))
+        stack(h: .end, v: .end)
+        PlayerPopup(closing: closing, pivot: kind == cine::console_panel ? .78f : .5f) {
+            if (kind == cine::speed_menu) {
+                RateMenu(rate: float(s.rate), compact: compact, closing: closing, pick: { (v) =>
+                    send(cine::speed,v); show(cine::no_panel);
+                })
+            } else {
+                AdvancedControls(prefs: prefs, s: s, compact: compact, close: { show(cine::no_panel); },
+                                 send: { (a,v) => send(a,v); })
+            }
+        }
+    }
+}
+
+// The small deck keeps every frequent action on one line.
+@View Ribbon {
+    let cue: cine::CaptionBand
+    let s: cine::State
+    let width: Float
+    let panel: Int
+    @Event show: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    PlayerSurface(width: width, height: 74, radius: 23) {
+        node {
+            layout(width: .fill, height: .fill, pad_x: 18)
+            linear(axis: .horizontal, gap: 9, cross: .center)
+            Jump(forward: false, click: { send(cine::jump,-5); })
+            Play(playing: s.playing, click: { send(cine::toggle,0); })
+            Jump(forward: true, click: { send(cine::jump,5); })
+            node { layout(width: 3) }
+            Timecode(time: float(s.position))
+            Timeline(s: s, cue: cue, clearance: 13, limit: peek_limit(panel,0,window.width(),width), send: { (a,v) => send(a,v); })
+            Timecode(time: float(s.duration), quiet: true)
+            DividerLine()
+            Speed(rate: float(s.rate), active: panel == cine::speed_menu, show: { show(cine::speed_menu); })
+            Sound(s: s, click: { send(cine::mute,0); })
+            ConsoleButton(active: panel == cine::console_panel, show: { show(cine::console_panel); })
+            Screen(change: { send(cine::toggle_screen,0); })
+        }
+    }
+}
+
+@View Shuttle {
+    let s: cine::State
+    @Event send: (Int,Float) -> Void
+    node {
+        linear(axis: .horizontal, gap: 18, cross: .center)
+        PlayerSurface(width: 60, height: 60, radius: 30) {
+            Jump(forward: false, large: true, click: { send(cine::jump,-5); })
+        }
+        PlayerSurface(width: 94, height: 94, radius: 47) {
+            Play(playing: s.playing, size: 74, click: { send(cine::toggle,0); })
+        }
+        PlayerSurface(width: 60, height: 60, radius: 30) {
+            Jump(forward: true, large: true, click: { send(cine::jump,5); })
+        }
+    }
+}
+
+@View IslandBar {
+    let cue: cine::CaptionBand
+    let s: cine::State
+    let width: Float
+    let panel: Int
+    @Event show: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    node {
+        layout(width: width, height: 52)
+        linear(axis: .horizontal, gap: 14, cross: .center)
+        PlayerSurface(width: 100, height: 52, radius: 17) {
+            Row(gap: 5) {
+                Sound(s: s, click: { send(cine::mute,0); })
+                Tool(id: cine::cycle, active: s.loop, hint: "整片循环   R", click: { send(cine::repeat,0); })
+            }
+        }
+        PlayerSurface(width: width-282, height: 52, radius: 17) {
+            node {
+                layout(width: .fill, height: .fill, pad_x: 21)
+                linear(axis: .horizontal, gap: 14, cross: .center)
+                Timecode(time: float(s.position))
+                Timeline(s: s, cue: cue, clearance: 8, limit: peek_limit(panel,1,window.width(),width), send: { (a,v) => send(a,v); })
+                Timecode(time: float(s.duration), quiet: true)
+            }
+        }
+        PlayerSurface(width: 154, height: 52, radius: 17) {
+            Row(gap: 2) {
+                Speed(rate: float(s.rate), active: panel == cine::speed_menu, show: { show(cine::speed_menu); })
+                ConsoleButton(active: panel == cine::console_panel, show: { show(cine::console_panel); })
+                Screen(change: { send(cine::toggle_screen,0); })
+            }
+        }
+    }
+}
+
+@View Console {
+    let cue: cine::CaptionBand
+    let s: cine::State
+    let width: Float
+    let panel: Int
+    let compact: Bool
+    @Event show: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    PlayerSurface(width: width, height: rail_height(compact), radius: 22) {
+        node {
+            layout(width: .fill, height: .fill, pad_x: 24)
+            linear(axis: .vertical, gap: 11, main: .center, cross: .stretch)
+            node {
+                layout(height: 36)
+                linear(axis: .horizontal, cross: .center, gap: 18)
+                Timecode(time: float(s.position), precise: true, accent: true)
+                Timeline(s: s, cue: cue, limit: peek_limit(panel,2,window.width(),width), detailed: true, send: { (a,v) => send(a,v); })
+                Timecode(time: float(s.duration), precise: true, quiet: true)
+            }
+            node {
+                layout(height: 46)
+                linear(axis: .horizontal, gap: width < 930 ? 3 : 6, cross: .center)
+                Play(playing: s.playing, size: 42, click: { send(cine::toggle,0); })
+                Tool(id: cine::previous_frame, hint: "上一帧   ,", click: { send(cine::step,-1); })
+                Tool(id: cine::next_frame, hint: "下一帧   .", click: { send(cine::step,1); })
+                DividerLine()
+                Tool(id: cine::cycle, active: s.loop, hint: "整片循环   R", click: { send(cine::repeat,0); })
+                Tool(label: s.mark_a < 0 ? "A–B" : s.mark_b < 0 ? "定 B" : "A ↔ B", span: 60, active: s.mark_a >= 0,
+                     hint: s.mark_a < 0 ? "设定循环起点   B" : s.mark_b < 0 ? "设定循环终点   B" : "清除区间循环   B",
+                     click: { send(cine::mark,0); })
+                node { layout(grow: 1) }
+                if (width >= 800) {
+                    for (quarter in std::array{2,3,4,5,6,7,8}) key(quarter) {
+                        Tool(label: cine::multiplier(quarter*0.25f), span: 50, active: std::abs(s.rate-quarter*0.25f)<0.01,
+                             hint: std::string("播放速度  ")+cine::multiplier(quarter*0.25f),
+                             click: { send(cine::speed,quarter*0.25f); })
+                    }
+                } else {
+                    Speed(rate: float(s.rate), active: panel == cine::speed_menu, show: { show(cine::speed_menu); })
+                }
+                node { layout(grow: 1) }
+                DividerLine()
+                if (s.audio && width > 990) {
+                    VolumeBar(s: s, send: { (a,v) => send(a,v); })
+                } else {
+                    Sound(s: s, click: { send(cine::mute,0); })
+                }
+                ConsoleButton(active: panel == cine::console_panel, show: { show(cine::console_panel); })
+                Screen(change: { send(cine::toggle_screen,0); })
+            }
+        }
+    }
+}
+
+// Only this layer remounts on a mode change. Keep the movie's image,
+// viewport, timer, focus, transport and upper controls alive across switches.
+@View Deck {
+    let awake: Bool
+    let prefs: cine::ConsolePrefs
+    let peeking: Bool
+    let cue: cine::CaptionBand
+    let mode: Int
+    let width: Float
+    let height: Float
+    let panel: Int
+    let s: cine::State
+    @Event show: (Int) -> Void
+    @Event send: (Int,Float) -> Void
+    @Event hold: (Bool) -> Void
+    @State mounted: Bool = false
+    node {
+        layout(width: .fill, height: .fill, pad_bottom: mode == 2 ? (height < 520 ? 16 : 24) : 34)
+        stack(h: .center, v: .end)
+        timer(enabled: mode == 1 && !mounted, on_timeout: { mounted = true; })
+        if (mode == 1) {
+            node {
+                layout(width: .fill, height: .fill, pad_top: 34)
+                stack(h: .center, v: .center)
+                node {
+                    stack(h: .center, v: .center)
+                    hover_within(on_change: { (h) => hold(h); })
+                    hit_test(policy: peeking || prefs.focused ? .none : .passthrough)
+                    layer(opacity: mounted && !peeking && !prefs.focused ? 1.0f : 0.0f)
+                    transform(translate_x: panel == cine::console_panel ? -std::max(0.0f,480.0f-deck_span(mode,width)/2) : 0,
+                              translate_y: std::min(0.0f,std::max(125.0f,cue.top-58.0f)-height*0.5f),
+                              scale_x: mounted && !peeking && !prefs.focused ? 1.0f : 0.74f, scale_y: mounted && !peeking && !prefs.focused ? 1.0f : 0.74f)
+                    transition(default_motion: SpringSpec::snappy(), opacity: peeking ? TweenSpec::ease_out(0.12f) : TweenSpec::ease_out(0.16f,0.09f))
+                    Shuttle(s: s, send: { (a,v) => send(a,v); })
+                }
+            }
+        }
+        AttachedPanel(prefs: prefs, mode: mode, span: deck_span(mode,width), panel: panel, s: s, compact: height < (mode == 2 ? 536 : 490),
+                      show: { (p) => show(p); }, send: { (a,v) => send(a,v); })
+        PlaybackBar(awake: awake, bottom_extent: cine::toolbar_extent(mode,height),
+                    concealed: prefs.focused != 0, hold: { (h) => hold(h); }) {
+            if (mode == 0) {
+                Ribbon(s: s, cue: cue, width: deck_span(mode,width), panel: panel, show: { (p) => show(p); }, send: { (a,v) => send(a,v); })
+            } else if (mode == 1) {
+                IslandBar(s: s, cue: cue, width: deck_span(mode,width), panel: panel, show: { (p) => show(p); }, send: { (a,v) => send(a,v); })
+            } else {
+                Console(s: s, cue: cue, compact: height < 520, width: deck_span(mode,width), panel: panel, show: { (p) => show(p); }, send: { (a,v) => send(a,v); })
+            }
+        }
+    }
+}

@@ -1,0 +1,215 @@
+import "std"
+import "../station_style.jmn"
+import cpp "lyrics.h"
+
+@View WordRun {
+    let token: lyrics::Token
+    let size: Float
+    let time: Float
+    let strength: Float
+    let reduced: Bool
+    node {
+        layout(margin_right: token.space ? size*.26f : 0.f)
+        transform(translate_y: reduced ? 0.f : token.lift(time,size,strength))
+        text(content: token.word.text, size: size, weight: 700,
+             color: Color(.985f,.990f,1.f,token.light(time,strength)))
+    }
+}
+
+@View LyricLine {
+    let words: lyrics::Line
+    let pose: lyrics::Row
+    let centered: Float
+    let place: lyrics::Placement
+    let viewport: Float
+    let width: Float
+    let time: Float
+    let karaoke: Bool
+    let reduced: Bool
+    @Event measure: (Float) -> Void
+    let size: Float
+    let dual: Float
+    let soft: Float
+    let review: Float
+    let hot: Bool
+    let held: Bool
+    @State reveal: Float = 0.f
+    @State ink_width: Float = 0.f
+    @State caption_width: Float = 0.f
+    @State translation_height: Float = 32.f
+    node {
+        layout(width: .fill, height: viewport)
+        stack(h: .start, v: .center)
+        hit_test(policy: .none)
+        transform(translate_y: place.y)
+        layer(opacity: pose.opacity(review,reveal)*place.visibility)
+        // Animate the optical focus with the pointer independently of the
+        // timed handoff. JMN has no transition channel for content blur.
+        node {
+            layout(width: hot ? 100 : 0, height: 0, on_resize: { (w,h) => reveal = w*.01f; })
+            transition(width: TweenSpec::ease_out(.18f))
+        }
+        node {
+            layout(width: .fill, height: place.height*.90f)
+            paint(color: Color(1,1,1,held ? .17f : hot ? .085f : 0.f), radius: 16)
+            transition(background_color: TweenSpec::ease_out(.16f))
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .start, v: .center)
+            transform(pivot_x: 0.f, scale_x: held ? .975f : 1.f, scale_y: held ? .975f : 1.f)
+            transition(scale_x: SpringSpec::snappy(), scale_y: SpringSpec::snappy())
+            node {
+                layout(width: .fill, pad_x: 18, pad_y: size*.30f, on_resize: { (w,h) => measure(h); })
+                linear(axis: .vertical, cross: .start, gap: size*.105f*dual)
+                transform(pivot_x: centered*.5f, scale_x: pose.scale(), scale_y: pose.scale(), translate_x: (1.f-centered)*18.f*(1.f-pose.scale()))
+                content_filter(effects: [Blur(pose.blur(soft*(1.f-review)*(1.f-reveal),size), algorithm: .gaussian)])
+                if (!words.words.empty()) {
+                    node {
+                        layout(max_width: width-36.f, on_resize: { (w,h) => ink_width = w; })
+                        transform(translate_x: centered*.5f*(width-36.f-ink_width))
+                        wrap(main: .start, cross: .center)
+                        for (run in lyrics::runs(words,width-36.f,size)) key(run.id) {
+                            node {
+                                linear(axis: .horizontal, cross: .center)
+                                for (part in run.parts) key(part.id) {
+                                    WordRun(token: part, size: size, time: time, reduced: reduced,
+                                            strength: karaoke ? pose.focus*(1.f-review) : 0.f)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    node {
+                        layout(max_width: width-36.f, on_resize: { (w,h) => ink_width = w; })
+                        transform(translate_x: centered*.5f*(width-36.f-ink_width))
+                        text(content: words.text, size: size, weight: 700, color: white_ink(), wrap: .word)
+                    }
+                }
+                if (!words.translation.empty()) {
+                    node {
+                        layout(width: .fill, height: translation_height*dual)
+                        stack(h: .start, v: .start)
+                        layer(opacity: dual)
+                        node {
+                            layout(max_width: width-36.f, on_resize: { (w,h) => translation_height = h; caption_width = w; })
+                            transform(translate_x: centered*.5f*(width-36.f-caption_width))
+                            text(content: words.translation, size: size*.49f, weight: 500,
+                                 color: Color(1,1,1,.72f), wrap: .word)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The host owns playback and time. Changing the index, even while paused,
+// also animates the lines. Scrolling never writes to the playback clock.
+@View LyricPane {
+    let sheet: lyrics::Sheet
+    let current: Int
+    let seconds: Float
+    let centered: Float = 0.f
+    let karaoke: Bool = true
+    let width: Float
+    let height: Float
+    let dual: Bool = true
+    let soft: Bool = true
+    let reduced: Bool = false
+    let dragging: Bool = false
+    let seek_revision: Int = 0
+    @Event seek: (Float) -> Void
+    @Event wake: () -> Void
+    @State languages: Float = 1.f
+    @State softness: Float = 1.f
+    @State heights: lyrics::Heights
+    @State flow: lyrics::Flow
+    @State offset: Float = 0.f
+    @State reading: Bool = false
+    @State scrolls: Int = 0
+    @State revision: Int = 0
+    @State hot: Int = -1
+    @State held: Int = -1
+    @State down_y: Float = 0.f
+    @State moves: Int = 0
+    node {
+        layout(width: width, height: height)
+        stack(h: .start, v: .center)
+        clip(radius: 0)
+        hit_test(policy: .passthrough)
+        // Single shared pair of channels for translation layout and defocus.
+        node {
+            layout(width: dual ? 100 : 0, height: soft ? 100 : 0,
+                   on_resize: { (w,h) => languages = w*.01f; softness = h*.01f; })
+            hit_test(policy: .none)
+            transition(width: TweenSpec::ease_out(.32f), height: TweenSpec::ease_out(.28f))
+        }
+        timer(enabled: flow.needs(current,sheet.size(),reading,offset), restart: flow.frame,
+              delay_ms: flow.running ? 14 : 0, on_timeout: {
+                  flow.advance(current,sheet.size(),reading,offset,reduced || dragging);
+              })
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: reading, delay_ms: 2800, restart: scrolls, on_timeout: { reading = false; hot = -1; })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: revision != seek_revision, on_timeout: {
+                revision = seek_revision;
+                reading = false;
+                hot = -1;
+            })
+        }
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: hot >= 0 && held < 0, restart: moves, delay_ms: 1100, on_timeout: { hot = -1; })
+        }
+        for (row in flow.visible) key(row.id) {
+            if (row.id < sheet.size() && row.opacity(flow.review) > .001f) {
+                LyricLine(words: sheet.at(row.id), pose: row, centered: centered, size: lyrics::font(width,height,languages),
+                          place: heights.place(row,height,lyrics::pitch(width,height,languages)), viewport: height, width: width,
+                          time: row.focus > 0.f ? seconds : 0.f, karaoke: karaoke, reduced: reduced,
+                          measure: { (h) => heights.measure(row.id,h); },
+                          dual: languages, soft: softness,
+                          review: flow.review, hot: hot == row.id, held: held == row.id)
+            }
+        }
+        // Keep this transparent input surface fixed while the text moves.
+        // Capture the visible cue on press so a handoff cannot steal a click.
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .vertical, cross: .stretch)
+            clip(radius: 0)
+            scroll(x: false, y: true, chain: false,
+                   offset_y: reading ? offset : std::max(0,current)*lyrics::Flow::wheel_pitch,
+                   on_scroll: { (x,y) =>
+                       offset = y; reading = true; ++scrolls; hot = -1; held = -1; wake();
+                   })
+            hit_test(policy: .opaque)
+            cursor(style: hot >= 0 ? .hand : .arrow)
+            pointer(on_event: { (ev) =>
+                const float y = ev.local_position.y;
+                const int id = flow.hit(y,height,lyrics::pitch(width,height,languages),heights);
+                if (ev.phase == PointerPhase::Move) {
+                    if (held >= 0 && std::abs(y-down_y) > 8.f) held = -1;
+                    hot = id; ++moves; wake();
+                } else if (ev.phase == PointerPhase::Down && ev.button == PointerButton::Left) {
+                    held = id; down_y = y; wake();
+                } else if (ev.phase == PointerPhase::Up && ev.button == PointerButton::Left) {
+                    if (held >= 0 && held < sheet.size() && std::abs(y-down_y) <= 8.f) {
+                        seek(sheet.at(held).start);
+                        reading = false;
+                    }
+                    hot = -1; held = -1;
+                } else if (ev.phase == PointerPhase::Leave || ev.phase == PointerPhase::Cancel) {
+                    hot = -1; held = -1;
+                }
+            })
+            node {
+                layout(height: height+std::max(0,sheet.size()-1)*lyrics::Flow::wheel_pitch)
+                hit_test(policy: .none)
+            }
+        }
+    }
+}

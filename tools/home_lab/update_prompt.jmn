@@ -1,0 +1,107 @@
+import "std"
+import "controls.jmn"
+import "close_prompt.jmn"
+import "../../ui/modal_sheet.jmn"
+import "../../ui/station_style.jmn"
+import cpp "relay_update.h"
+
+// Keep the polling clock separate from the file browser. A request may be
+// made from Settings, while an unsolicited offer waits for an idle window.
+@View WindowPrompts {
+    let options: relay_update::PromptOptions
+    @Event zoom: (Bool) -> Void
+    @Event finish: (Int,Bool) -> Void
+    @State updating: Bool = false
+    @State revision: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        hit_test(policy: .passthrough)
+        timer(enabled: true, delay_ms: 500, restart: revision, on_timeout: {
+            ++revision;
+            relay_update::tick(options.automatic);
+            if (!updating && !options.close_prompt && options.availability && relay_update::prompt(options.availability==2)) updating=true;
+        })
+        if (updating) {
+            UpdatePrompt(transfers: options.transfers, softness: options.softness,
+                         zoom: { (v) => zoom(v); }, finish: { updating=false; },
+                         restart: { window.request_close(); })
+        }
+        for (prompt in std::array{options.close_prompt}) key(prompt) {
+            if (prompt==1 || prompt==2 || prompt==4) {
+                ClosePrompt(transfers: options.transfers, softness: options.softness, tray_failed: prompt==2, save_failed: prompt==4,
+                            zoom: { (v) => zoom(v || updating); }, finish: { (answer,remember) => finish(answer,remember); })
+            }
+        }
+    }
+}
+
+@View UpdatePrompt {
+    @Context daylight: Bool = false
+    let softness: Float
+    let transfers: Int
+    @Event zoom: (Bool) -> Void
+    @Event finish: () -> Void
+    @Event restart: () -> Void
+    @State ready: Bool = false
+    @State closing: Bool = false
+    @State revision: Int = 0
+    @State exiting: Bool = false
+    @State info: relay_update::View = relay_update::view(0)
+    RelaySheet(width: std::min(window.width()-32.f,428.f), pad: 22, gap: 14, softness: softness, ready: ready, closing: closing,
+               blocked: info.busy, surface: home_surface(daylight), outline: home_rule(daylight),
+               present: { ready=true; zoom(true); }, cancel: { closing=true; zoom(false); }) {
+        node {
+            layout(width: .fill, height: 32)
+            linear(axis: .horizontal, cross: .center, gap: 9)
+            RelayMark(size: 22.f, ink: home_accent(daylight))
+            Text(content: info.available ? "发现新版本" : info.busy ? "正在更新" : "更新未完成",
+                 size: 19.f, weight: 700, color: home_ink(daylight))
+            node { layout(grow: 1) }
+            LabAction(icon: lab::glyph_close(daylight), hint: "关闭   Esc", tilt: 24, lift: 0, small: true, enabled: !info.busy,
+                      on_click: { closing=true; zoom(false); })
+            timer(enabled: closing, delay_ms: sheet_unmount_delay(), on_timeout: { relay_update::defer(); finish(); })
+        }
+        node {
+            layout(width: .fill)
+            linear(axis: .vertical, cross: .stretch, gap: 9)
+            timer(enabled: !closing, delay_ms: 180, restart: revision, on_timeout: {
+                ++revision;
+                info=relay_update::view(revision);
+                if (!exiting && relay_update::ready()) { exiting=true; restart(); }
+            })
+            if (!info.version.empty()) {
+                Text(content: info.current+"   →   "+info.version, size: 16.f, color: home_accent(daylight), weight: 700)
+            }
+            if (info.available) {
+                if (!info.notes.empty()) {
+                    Text(content: info.notes, size: 14.f, wrap: .word, max_lines: 6, overflow: .ellipsis, color: home_ink(daylight))
+                }
+                Text(content: transfers>0 ? "更新后将自动重启。传输队列会先保存，暂停的任务仍保持暂停。" :
+                              "确认后下载并校验更新包，安装完成后自动重启。",
+                     size: 14.f, color: home_muted(daylight), wrap: .word)
+            } else {
+                Text(content: info.status, size: 14.f, color: info.busy ? home_muted(daylight) : home_danger(daylight), wrap: .word)
+                if (info.progress>=0) {
+                    Text(content: std::to_string(info.progress)+"%", size: 16.f, weight: 700, color: home_accent(daylight))
+                }
+            }
+        }
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        node {
+            layout(width: .fill, height: 40)
+            linear(axis: .horizontal, main: .end, gap: 10, cross: .center)
+            if (info.busy) {
+                LabAction(icon: lab::glyph_close(daylight), title: "取消更新", enabled: !exiting && info.progress<100,
+                          on_click: { relay_update::stop(); })
+            } else {
+                LabAction(icon: lab::glyph_close(daylight), title: info.available ? "稍后再说" : "关闭", selected: true,
+                          on_click: { closing=true; zoom(false); })
+                if (info.available) {
+                    LabAction(icon: lab::glyph_down(true), title: "下载并重启", bright: true,
+                              on_click: { relay_update::accept(); ++revision; info=relay_update::view(revision); })
+                }
+            }
+        }
+    }
+}

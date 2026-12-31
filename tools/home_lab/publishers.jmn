@@ -1,0 +1,123 @@
+import "std"
+import "controls.jmn"
+import "../../ui/svg_icon.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/motion_style.jmn"
+import cpp "catalog.h"
+import cpp "avatars.h"
+import cpp "virtual_list.h"
+
+// Public metadata contains an owner name, but no remote avatar URL.
+@View PublisherRow {
+    @Context daylight: Bool = false
+    let name: String
+    let initial: String
+    let tone: Int
+    let avatar: Int
+    let anonymous: Bool
+    let count: Int
+    let selected: Bool
+    @Event choose: () -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(width: .fill, height: 48, pad_x: 9)
+        linear(axis: .horizontal, gap: 9, cross: .center)
+        paint(color: selected ? home_selection(daylight) : over ? home_rule(daylight) : plain(), radius: 12)
+        border(color: ring ? home_accent(daylight) : plain(), width: 1, radius: 12)
+        transition(background_color: lab_ease(160,0))
+        focus(on_state: { (f,v) => ring=f && v; })
+        cursor(style: .hand)
+        input(on_state: { (h,p) => over=h; held=p; }, on_click: { choose(); })
+        node {
+            layout(width: 32, height: 32)
+            stack(h: .center, v: .center)
+            hit_test(policy: .none)
+            transform(scale_x: !lab::animated() ? 1.f : held ? .94f : over ? 1.06f : 1.f,
+                      scale_y: !lab::animated() ? 1.f : held ? .94f : over ? 1.06f : 1.f)
+            transition(default_motion: SpringSpec::snappy())
+            if (anonymous) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    stack(h: .center, v: .center)
+                    paint(color: home_rule(daylight), radius: 16)
+                    SvgGlyph(icon: lab::glyph_hide(daylight), size: 18.f)
+                }
+            } else if (avatar>=0) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    image(source: lab::avatar(avatar), fit: .contain)
+                }
+            } else {
+                node {
+                    layout(width: .fill, height: .fill)
+                    stack(h: .center, v: .center)
+                    paint(color: tone==0 ? indigo() : tone==1 ? signal() : tone==2 ? Color(.62,.90,.89,1) : Color(.99,.80,.68,1), radius: 16)
+                    Text(content: initial, size: 15.f, weight: 700, color: tone==0 ? white_ink() : midnight(), max_lines: 1)
+                }
+            }
+        }
+        node {
+            layout(grow: 1, min_width: 0)
+            Tooltip(text: name, delay_ms: hover_delay_ms()) {
+                Text(content: name, size: 14.f, weight: selected ? 700 : 500, wrap: .none,
+                     max_lines: 1, overflow: .ellipsis, color: selected ? home_accent(daylight) : over ? home_ink(daylight) : home_muted(daylight))
+            }
+        }
+        Text(content: std::to_string(count), size: 12.f, color: selected ? home_accent(daylight) : home_muted(daylight))
+    }
+}
+
+@View PublisherRows {
+    let data: lab::Library
+    let band: relay::ListBand
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: .fill, height: band.extent, pad_top: band.top)
+        linear(axis: .vertical, gap: 3, cross: .stretch)
+        for (user in data.publishers->order) key(user) slice(band.first,band.end) {
+            PublisherRow(name: data.publishers->at(user).name, initial: data.publishers->at(user).initial,
+                         tone: data.publishers->at(user).color, selected: user==data.publisher,
+                         anonymous: data.publishers->at(user).anonymous,
+                         avatar: data.publishers->at(user).owns(data.prefs.account) ? data.prefs.avatar : -1,
+                         count: int(data.publishers->at(user).files.size()), choose: { choose(user); })
+        }
+    }
+}
+
+@View PublisherList {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let height: Float
+    @Event choose: (Int) -> Void
+    @State y: Float = 0
+    @State metrics: ScrollMetrics
+    @State ready: Bool = false
+    node {
+        layout(width: .fill, height: height)
+        stack(h: .end, v: .start)
+        if (data.publishers->order.empty()) {
+            node {
+                layout(width: .fill, height: 48, pad_x: 12)
+                stack(h: .start, v: .center)
+                Text(content: data.public_loading ? "正在加载…" : data.public_failed ? "读取失败" : "暂无发布者",
+                     size: 14.f, color: home_muted(daylight))
+            }
+        } else {
+            // A compact browser is remounted on each visit. Start near its
+            // selection, then let the user scroll independently of that row.
+            ScrollView(width: .fill, height: height, show_bars: false,
+                       offset_y: ready ? y : std::max(0.f,51.f*data.publishers->at(data.publisher).position-(height-48.f)/2.f),
+                       on_metrics: { (m) => metrics=m; y=m.y; ready=true; }) {
+                PublisherRows(data: data, band: relay::list_band(int(data.publishers->order.size()),48.f,3.f,0,{},y,height),
+                              choose: { (user) => choose(user); })
+            }
+            if (metrics.max_y>0) {
+                ScrollBar(metrics: metrics, thickness: 4, track_color: plain(),
+                          thumb_color: daylight ? Color(.18,.23,.39,.33) : Color(.80,.85,1,.32),
+                          on_seek: { (v) => y=v; })
+            }
+        }
+    }
+}

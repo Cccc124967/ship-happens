@@ -1,0 +1,103 @@
+import "std"
+import "controls.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/motion_style.jmn"
+
+enum SheetGroup { sections, motion, theme, retention, closing, speed, retention_mode, spaces, publish_identity }
+
+func sheet_count(group: SheetGroup) -> Int {
+    if (group == SheetGroup::retention_mode) return 5;
+    if (group == SheetGroup::speed || group == SheetGroup::spaces) return 2;
+    return group == SheetGroup::retention || group == SheetGroup::sections ? 4 : 3;
+}
+
+func sheet_label(group: SheetGroup, index: Int) -> String {
+    if (group == SheetGroup::publish_identity) return index == 0 ? "匿名" : index == 1 ? "不匿名" : "每次询问";
+    if (group == SheetGroup::spaces)
+        return index == 0 ? "私有区" : "公开区";
+    if (group == SheetGroup::speed) return index == 0 ? "字节 · KB/s" : "比特 · Mbps";
+    if (group == SheetGroup::retention || group == SheetGroup::retention_mode)
+        return index == 0 ? "24 小时" : index == 1 ? "7 天" : index == 2 ? "30 天" : index == 3 ? "永久" : "每次询问";
+    if (group == SheetGroup::motion) return index == 0 ? "灵动" : index == 1 ? "轻快" : "关闭";
+    if (group == SheetGroup::theme) return index == 0 ? "深色" : index == 1 ? "浅色" : "跟随系统";
+    if (group == SheetGroup::closing) return index == 0 ? "每次询问" : index == 1 ? "最小化到托盘" : "直接退出";
+    return index == 0 ? "账号设置" : index == 1 ? "存储空间" : index == 2 ? "程序设置" : "传输与托盘";
+}
+
+// Only the home control offers the prompt mode. The upload sheet must
+// always pick a real duration, even in the smallest window.
+func sheet_caption(group: SheetGroup, index: Int, stride: Float) -> String {
+    if (group == SheetGroup::retention_mode && stride < 56.f) {
+        if (index == 4) return "询问";
+        if (stride < 48.f) return index == 0 ? "1天" : index == 1 ? "7天" : index == 2 ? "30天" : "永久";
+    }
+    return sheet_label(group,index);
+}
+
+@View SheetChoice {
+    @Context daylight: Bool = false
+    let active: Bool
+    let title: String
+    let width: Float
+    let enabled: Bool = true
+    let compact: Bool = false
+    @Event choose: () -> Void
+    @State over: Bool = false
+    @State focused: Bool = false
+    node {
+        layout(width: width, height: .fill)
+        stack(h: .center, v: .center)
+        border(color: enabled && focused ? indigo() : plain(), width: 2, radius: compact ? 8 : 11)
+        cursor(style: enabled ? .hand : .arrow)
+        focus(enabled: enabled, on_state: { (f,v) => focused = f && v; })
+        input(enabled: enabled, on_state: { (h,p) => over = h; }, on_click: { if (enabled) choose(); })
+        Text(content: title, size: !compact ? 14.f : width < 34.f ? 11.f : 12.f, weight: active ? 700 : 500,
+             color: !enabled && !compact ? home_muted(daylight) : active ? home_ink(!daylight) : over ? home_ink(daylight) : home_muted(daylight), wrap: .none)
+    }
+}
+
+@View SheetStrip {
+    @Context daylight: Bool = false
+    let selected: Int
+    let group: SheetGroup = .sections
+    let extra: String = ""
+    let width: Float
+    let enabled: Bool = true
+    let compact: Bool = false
+    let interactive: Bool = true
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: width, height: compact ? 30 : 38, pad: compact ? 3 : 4)
+        stack(h: .start, v: .center)
+        paint(color: compact ? home_surface(daylight) : home_bg(daylight), radius: compact ? 11 : 14)
+        layer(opacity: enabled ? 1.f : 0.56f)
+        transition(opacity: lab_ease(140,0))
+        for (stride in std::array{(width-(compact ? 6.f : 8.f))/float(extra.empty() ? sheet_count(group) : 3)}) key(stride) {
+            node {
+                layout(width: stride, height: .fill)
+                paint(color: !enabled ? home_rule(daylight) : daylight ? indigo() : group == SheetGroup::sections ? white_ink() : signal(), radius: compact ? 8 : 11)
+                transform(translate_x: selected*stride)
+                transition(translate_x: lab_motion(), background_color: lab_ease(140,0))
+            }
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .horizontal, cross: .stretch)
+                for (idx in std::array{0,1,2,3,4}) key(idx) {
+                    if (idx < (extra.empty() ? sheet_count(group) : 3)) {
+                        if (group==SheetGroup::spaces && stride<44.f) {
+                            Tooltip(text: idx==2 ? extra : sheet_label(group,idx), delay_ms: hover_delay_ms()) {
+                                SheetChoice(title: idx==0 ? "私有" : idx==1 ? "公开" : extra,
+                                            active: selected==idx, enabled: enabled && interactive, width: stride, compact: compact,
+                                            choose: { choose(idx); })
+                            }
+                        } else {
+                            SheetChoice(title: !extra.empty() && idx==2 ? extra : sheet_caption(group,idx,stride),
+                                        active: selected == idx, enabled: enabled && interactive, width: stride, compact: compact,
+                                        choose: { choose(idx); })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,253 @@
+import "std"
+import "controls.jmn"
+import "sheet_strip.jmn"
+import "browser.jmn"
+import cpp "playback_session.h"
+import cpp "home_screen.h"
+import cpp "client_edition.h"
+import "../../ui/music/player_frame.jmn"
+import "../../ui/motion_style.jmn"
+import "../../ui/home_frame.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/window_chrome.jmn"
+
+func light_home(choice: Int) -> Bool {
+    return choice == 1 || (choice == 2 && station::system_uses_light_apps());
+}
+
+// Reuse the cover's rhythm. The audio clock stops on pause, so these five
+// bars settle at the last sample without a separate loop or idle timer.
+@View StripNowPlaying {
+    @Context daylight: Bool = false
+    let title: String
+    let seconds: Float
+    let duration: Float
+    let playing: Bool
+    let span: Float
+    @Event restore: () -> Void
+    @State hover: Bool = false
+    @State ring: Bool = false
+    Tooltip(text: title + "  ·  返回播放器", delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: span, height: 36, pad_x: 6)
+            linear(axis: .horizontal, gap: 10, cross: .center)
+            paint(color: hover || ring ? home_rule(daylight) : plain(), radius: 12)
+            transition(background_color: lab_ease(140,0))
+            focus(on_state: { (f,v) => ring = f && v; })
+            cursor(style: .hand)
+            input(on_state: { (h,p) => hover=h; }, on_click: { restore(); })
+            Row(gap: 2, cross: .center) {
+                for (index in std::array{0,1,2,3,4}) key(index) {
+                    node {
+                        layout(width: 3, height: 20)
+                        paint(color: playing ? home_accent(daylight) : home_muted(daylight), radius: 1.5f)
+                        transform(scale_y: lab::animated() ? rehearsal::meter(seconds,index)*.05f : .4f+.22f*(index%3))
+                        transition(scale_y: lab_ease(85,0), background_color: lab_ease(145,0))
+                    }
+                }
+            }
+            if (span >= 94) {
+                node {
+                    layout(width: span-45.f, min_width: 0)
+                    linear(axis: .vertical, gap: 4, cross: .stretch)
+                    Text(content: title, size: 13.0f, weight: 600, wrap: .none, max_lines: 1,
+                         overflow: .ellipsis, color: home_ink(daylight))
+                    node {
+                        layout(width: .fill, height: 2)
+                        stack(h: .start, v: .center)
+                        paint(color: home_rule(daylight), radius: 1)
+                        node {
+                            layout(width: .fill, height: 2)
+                            paint(color: home_accent(daylight), radius: 1)
+                            transform(pivot_x: 0, scale_x: std::clamp(seconds/std::max(.001f,duration),0.f,1.f))
+                            transition(scale_x: lab_ease(90,0))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+func strip_exit() -> SpringSpec {
+    const float speed = lab::motion_mode == 1 ? 1.5f : 1.f;
+    return SpringSpec{740.f*speed*speed, 48.f*speed, 1.f};
+}
+
+@View MusicStrip {
+    @Context daylight: Bool = false
+    let player: rehearsal::Playback
+    let box: lab::StripBox
+    let frame: lab::HomeScreen
+    let traveling: Bool
+    let hidden: Bool
+    let enabled: Bool
+    @Event pulse: () -> Void
+    @Event toggle: () -> Void
+    @Event restore: () -> Void
+    @Event stop: () -> Void
+    @Event dismiss: () -> Void
+    @State exit_step: Int = 0
+    node {
+        layout(width: box.width, height: 44, margin_left: box.left, margin_top: box.top)
+        stack(h: .center, v: .center)
+        // Sample the full player's existing timeline. The title-bar controls
+        // stay at their final hit targets and only become active on arrival.
+        transform(translate_x: traveling ? frame.viewer_progress*((frame.width-music::Dock::gap-music::Dock::styles(frame.width)-box.width)*.5f-box.left) : 0.f,
+                  translate_y: traveling ? frame.viewer_progress*(frame.height-80.f-box.top) : -144.f*frame.expansion(),
+                  scale_x: traveling ? 1.f+.42f*frame.viewer_progress : 1.f,
+                  scale_y: traveling ? 1.f+.42f*frame.viewer_progress : 1.f)
+        layer(opacity: hidden ? 0.f : traveling ? 1.f-frame.viewer_progress : 1.f-frame.expansion())
+        hit_test(policy: enabled && exit_step == 0 ? .passthrough : .none)
+        input(enabled: enabled && exit_step == 0)
+        timer(enabled: player.playing && exit_step == 0, restart: player.tick, delay_ms: 85,
+              on_timeout: { if (exit_step == 0) pulse(); })
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .center, v: .center)
+            timer(enabled: exit_step > 0, restart: exit_step, delay_ms: lab::duration(exit_step == 1 ? 95 : 235),
+                  on_timeout: { if (exit_step == 1) exit_step=2; else dismiss(); })
+            transform(scale_x: exit_step == 1 ? 1.085f : exit_step == 2 ? .015f : 1.f,
+                      scale_y: exit_step == 1 ? 1.085f : exit_step == 2 ? .015f : 1.f)
+            layer(opacity: exit_step == 2 ? 0.f : 1.f)
+            transition(scale_x: strip_exit(), scale_y: strip_exit(), opacity: lab_ease(145,45))
+            paint(color: home_surface(daylight), radius: 16)
+            border(color: home_rule(daylight), width: 1, radius: 16)
+            MusicPlayerFrame {
+                node {
+                    layout(width: .fill, height: .fill, pad_x: 6)
+                    linear(axis: .horizontal, gap: 6, cross: .center)
+                    StripNowPlaying(span: box.width-88.f, title: player.title, seconds: player.seconds,
+                                    duration: player.duration, playing: player.playing, restore: { restore(); })
+                    LabAction(icon: player.playing ? lab::glyph_pause(true) : lab::glyph_movie_start(true),
+                              small: true, bright: true, hint: player.playing ? "暂停" : "继续播放",
+                              enabled: enabled && exit_step == 0, lift: 0, on_click: { toggle(); })
+                    LabAction(icon: lab::glyph_close(daylight), hint: "停止播放并关闭", tilt: 28, small: true,
+                              enabled: enabled && exit_step == 0, lift: 0, on_click: {
+                                  if (!lab::animated()) { dismiss(); return; }
+                                  stop(); exit_step=1;
+                              })
+                }
+            }
+        }
+    }
+}
+
+// Both variants share the retention strip's focus, theme and sliding indicator.
+// Only a verified session in an edition with an extra workspace supplies its caption.
+@View TitleSpaces {
+    let width: Float
+    let docked: Bool
+    let extra: String = ""
+    let selected: Int
+    let showing: Bool
+    let enabled: Bool
+    let expansion: Float
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: .fill, height: 144)
+        stack(h: .start, v: .start)
+        layer(opacity: showing ? 1.f : 0.f)
+        transition(opacity: home_motion())
+        transform(translate_y: -144.f*expansion)
+        hit_test(policy: enabled ? .passthrough : .none)
+        input(enabled: enabled)
+        for (box in std::array{lab::space_box(width,docked,!extra.empty())}) key(box.width) {
+            node {
+                layout(width: box.width, height: 30, margin_left: box.left, margin_top: box.top)
+                SheetStrip(group: .spaces, extra: extra,
+                           selected: selected, compact: true, interactive: enabled, width: box.width,
+                           choose: { (i) => if (enabled && i!=selected) choose(i); })
+            }
+        }
+    }
+}
+
+@View TitleRetention {
+    @Context daylight: Bool = false
+    let box: lab::StripBox
+    let selected: Int
+    let showing: Bool
+    let enabled: Bool
+    let expansion: Float
+    @Event choose: (Int) -> Void
+    node {
+        layout(width: box.width, height: 30, margin_left: box.left, margin_top: box.top)
+        linear(axis: .horizontal, cross: .center, gap: 8)
+        layer(opacity: showing ? 1.f : 0.f)
+        transition(opacity: home_motion())
+        transform(translate_y: -144.f*expansion)
+        hit_test(policy: enabled ? .passthrough : .none)
+        input(enabled: enabled)
+        if (box.width >= 346.f) {
+            node {
+                layout(width: 52, height: .fill)
+                stack(h: .start, v: .center)
+                Text(content: "保存时间", size: 12.5f, weight: 600, color: home_muted(daylight), wrap: .none)
+            }
+        }
+        SheetStrip(group: .retention_mode, selected: selected, compact: true, interactive: enabled,
+                   width: box.width >= 346.f ? box.width-60.f : box.width,
+                   choose: { (i) => if (enabled) choose(i); })
+    }
+}
+
+@View HomeDeck {
+    let mode: station::WorkspaceMode = station::WorkspaceMode{}
+    let data: lab::Library
+    let frame: lab::HomeScreen
+    let viewer: Int
+    let stage: Int
+    let home: Bool
+    let flying: Bool
+    let player: rehearsal::Playback
+    @Event act: (Int,Int) -> Void
+    @Event zoom: (Bool) -> Void
+    @Event cinema: (Float) -> Void
+    @Event photo: (Float) -> Void
+    @Event recall: (Bool) -> Void
+    @Event route_movie: (Int) -> Void
+    @Event pulse: () -> Void
+    @Event toggle: () -> Void
+    @Event restore: () -> Void
+    @Event stop: () -> Void
+    @Event dismiss: () -> Void
+    @Event appearance: (Bool) -> Void
+    @State poll: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        hit_test(policy: .passthrough)
+        // Only follow a live Windows setting when explicitly requested.
+        timer(enabled: home && data.prefs.theme == 2, delay_ms: 1250, restart: poll,
+              on_timeout: { ++poll; appearance(station::system_uses_light_apps()); })
+        MovieMotion(stage: stage, data: data, width: frame.width, height: frame.height, home: home,
+                    cinema: frame.cinema, expanded: frame.expanded,
+                    zoom: { (v) => zoom(v); }, progress: { (v) => cinema(v); }, photo_progress: { (v) => photo(v); },
+                    restore: { (v) => recall(v); }, route_movie: { (v) => route_movie(v); })
+        LabTitle(data: data, width: frame.width, height: frame.height, home: home && !mode.open, flying: flying,
+                 music_docked: player.docked(), cinema: frame.expansion(),
+                 expanded: frame.expanded || viewer != 0 || data.immersive, act: { (a,i) => act(a,i); })
+        if (lab::production) {
+            TitleSpaces(width: frame.width, docked: player.docked(), extra: mode.extra_tab(), selected: mode.open ? 2 : data.in_public ? 1 : 0,
+                        showing: home && !frame.expanded && viewer==0 && !data.immersive && !data.preview,
+                        enabled: home && !mode.overlay && !flying && !frame.expanded && viewer==0 && !data.immersive && !data.preview &&
+                                 data.modal==lab::none && frame.expansion()==0,
+                        expansion: frame.expansion(), choose: { (i) => act(lab::switch_space,i); })
+        }
+        TitleRetention(box: lab::retention_box(frame.width,player.docked(),!lab::production), selected: data.prefs.retention_choice(),
+                       showing: home && !mode.open && !frame.expanded && viewer==0 && !data.immersive && !data.preview,
+                       enabled: home && !mode.overlay && !flying && !frame.expanded && viewer==0 && !data.immersive && !data.preview &&
+                                !mode.open && data.modal==lab::none && frame.expansion()==0,
+                       expansion: frame.expansion(), choose: { (i) => act(lab::choose_retention,i); })
+        for (active in std::array{player.docked()}) key(active) {
+            if (active) {
+                MusicStrip(player: player, frame: frame, traveling: viewer == 1, hidden: !home || flying || mode.open,
+                           box: lab::strip_box(frame.width,shelf_width(frame.width,frame.height)>0),
+                           enabled: home && !mode.open && !flying && viewer == 0 && !data.immersive && frame.expansion() == 0 && data.modal == lab::none,
+                           pulse: { pulse(); }, toggle: { toggle(); }, restore: { restore(); },
+                           stop: { stop(); }, dismiss: { dismiss(); })
+            }
+        }
+    }
+}

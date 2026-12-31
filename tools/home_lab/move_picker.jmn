@@ -1,0 +1,93 @@
+import "std"
+import "controls.jmn"
+import "categories.jmn"
+import "../../ui/virtual_list.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/svg_icon.jmn"
+import "../../ui/motion_style.jmn"
+import cpp "home_move.h"
+
+@View DestinationRow {
+    @Context daylight: Bool = false
+    let place: Int
+    @Event choose: () -> Void
+    @State over: Bool = false
+    @State focused: Bool = false
+    node {
+        layout(width: .fill, height: 40, pad_x: 10)
+        linear(axis: .horizontal, cross: .center, gap: 10)
+        paint(color: over ? home_selection(daylight) : plain(), radius: 10)
+        border(color: focused ? home_accent(daylight) : plain(), width: 1, radius: 10)
+        transition(background_color: lab_ease(120,0))
+        cursor(style: .hand)
+        focus(enabled: true, on_state: { (f,v) => focused=f && v; })
+        input(on_state: { (h,p) => over=h; }, on_click: { choose(); })
+        if (place==lab::all_files) {
+            SvgGlyph(icon: lab::glyph_files(daylight), size: 18.f)
+        } else {
+            TagSymbol(symbol: orgcat::icon(place), light: daylight, size: 18.f, trigger: 0)
+        }
+        node {
+            layout(grow: 1, min_width: 0)
+            Tooltip(text: lab::area_title(place), delay_ms: hover_delay_ms()) {
+                Text(content: lab::area_title(place), size: 14.f, weight: 500, wrap: .none, overflow: .ellipsis, max_lines: 1,
+                     color: over ? home_accent(daylight) : home_ink(daylight))
+            }
+        }
+        if (place==lab::all_files) {
+            Text(content: "仅移出当前标签", size: 12.f, color: home_muted(daylight))
+        }
+        SvgGlyph(icon: lab::glyph_next(daylight), size: 16.f)
+    }
+}
+
+@View MovePicker {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let h: Float
+    @Event act: (Int,Int) -> Void
+    @State first: Int = 0
+    @State last: Int = 8
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: 10)
+        Text(content: lab::move_plan(data).title, size: 15.f, weight: 600, color: home_ink(daylight),
+             max_lines: 1, wrap: .none, overflow: .ellipsis)
+        Text(content: orgcat::manual(lab::move_plan(data).source) ? "移动后会移出当前标签，其他标签与收藏不变。" : "选择手动标签，文件仍保留在原目录。",
+             size: 13.f, color: home_muted(daylight))
+        node {
+            layout(width: .fill, height: std::clamp(h-114.f,126.f,218.f), pad: 5)
+            stack(h: .center, v: .center)
+            paint(color: home_bg(daylight), radius: 13)
+            if (lab::move_plan(data).tags.empty()) {
+                Text(content: "请先点击侧栏的「＋」创建手动标签", size: 13.f, color: home_muted(daylight))
+            } else {
+                RelayVirtualList(count: int(lab::move_plan(data).tags.size()), row_height: 40, height: std::clamp(h-114.f,126.f,218.f)-10.f, grow: 0, gap: 2,
+                                 on_slice: { (a,b) => first=a; last=b; }) {
+                    for (place in lab::move_plan(data).tags) key(place) slice(first,last) {
+                        DestinationRow(place: place, choose: { act(lab::move_here,place); })
+                    }
+                }
+            }
+        }
+        node {
+            layout(width: .fill, height: 40)
+            linear(axis: .horizontal, cross: .center, gap: 8)
+            node { layout(grow: 1) }
+            LabAction(icon: lab::glyph_close(daylight), title: "取消", small: true, on_click: { act(lab::panel,lab::none); })
+        }
+    }
+}
+
+@View FolderDetails {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let id: Int
+    Column(width: .fill, gap: 12) {
+        Text(content: lab::file(id).name, size: 17.f, weight: 700, color: home_ink(daylight), max_lines: 2, overflow: .ellipsis)
+        Text(content: "所在目录   "+lab::directory_path(lab::file(id).folder), color: home_muted(daylight), size: 14.f, max_lines: 3, overflow: .ellipsis)
+        Text(content: "直接包含   "+lab::folder_contents(data,id), color: home_muted(daylight), size: 14.f)
+        Text(content: "创建时间   "+lab::file(id).time, color: home_muted(daylight), size: 14.f)
+    }
+}
+

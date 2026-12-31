@@ -1,0 +1,180 @@
+import "station_style.jmn"
+import cpp "<array>"
+
+func float_motion() -> MotionSpec {
+    auto motion = TweenSpec::visible_loop(3.2);
+    motion.auto_reverse = true;
+    motion.easing = EasingKind::EaseInOutCubic;
+    return motion;
+}
+
+@View Orbit {
+    let diameter: Float
+    let turn: Float
+    let period: Float
+    let dot: Color
+    let running: Bool
+    node {
+        layout(width: diameter, height: diameter)
+        stack(h: .center, v: .center)
+        border(color: Color(0.40,0.48,0.74,0.45), width: 1, radius: diameter * 0.5f)
+        transform(rotation_deg: turn + (running ? 360.0f : 0.0f))
+        transition(rotation_deg: running ? TweenSpec::visible_loop(period) : TweenSpec::linear(0))
+        node {
+            layout(width: 9, height: 9)
+            paint(color: dot, radius: 5)
+            transform(translate_y: -diameter * 0.5f)
+        }
+    }
+}
+
+@View RelayBackdrop {
+    let paused: Bool
+    @State running: Bool = false
+    node {
+        layout(width: 330, height: 306)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        timer(enabled: !running, on_timeout: { running = true; })
+        for (tick in std::array{-3,-2,-1,0,1,2,3}) key(tick) {
+            node {
+                layout(width: 1, height: 290)
+                paint(color: Color(0.42,0.51,0.78,0.12))
+                transform(translate_x: tick * 42.0f)
+            }
+            node {
+                layout(width: 310, height: 1)
+                paint(color: Color(0.42,0.51,0.78,0.12))
+                transform(translate_y: tick * 42.0f)
+            }
+        }
+        Orbit(diameter: 284, turn: -52, period: 21, dot: signal(), running: running && !paused)
+        Orbit(diameter: 228, turn: 117, period: 13, dot: Color(0.59,0.65,1,1), running: running && !paused)
+    }
+}
+
+// One parcel stays mounted above both pages. The grid and orbits stay at the login origin.
+@View RelayParcel {
+    let docked: Bool
+    let interactive: Bool
+    @Event on_click: () -> Void
+    @State lifted: Bool = false
+    node {
+        layout(width: 330, height: 306)
+        stack(h: .center, v: .center)
+        hit_test(policy: interactive ? .opaque : .none)
+        cursor(style: interactive ? .hand : .arrow)
+        input(enabled: interactive, on_state: { (hovered, pressed) => lifted = hovered; }, on_click: { on_click(); })
+        node {
+            layout(width: 178, height: 178)
+            stack(h: .center, v: .center)
+            node {
+                layout(width: 130, height: 158)
+                paint(color: Color(0.38,0.42,0.89,1), radius: 11)
+                border(color: Color(0.56,0.62,1,1), width: 1, radius: 11)
+                transform(translate_x: lifted && !docked ? 32.0f : 21.0f, translate_y: lifted && !docked ? -19.0f : -11.0f,
+                          rotation_deg: lifted && !docked ? 29.0f : 20.0f)
+                transition(default_motion: SpringSpec::smooth())
+            }
+            node {
+                layout(width: 134, height: 158)
+                paint(color: Color(0.62,0.66,1,1), radius: 11)
+                transform(translate_x: lifted && !docked ? 14.0f : 9.0f, translate_y: -4, rotation_deg: lifted && !docked ? 11.0f : 7.0f)
+                transition(default_motion: SpringSpec::smooth())
+            }
+            node {
+                layout(width: 136, height: 162, pad: 15)
+                linear(axis: .vertical, cross: .stretch)
+                paint(color: signal(), radius: 11)
+                transform(translate_x: lifted && !docked ? -22.0f : -12.0f, translate_y: lifted && !docked ? 3.0f : 8.0f,
+                          rotation_deg: lifted && !docked ? -18.0f : -12.0f)
+                transition(default_motion: SpringSpec::snappy())
+                node {
+                    layout(width: .fill, height: 12)
+                    linear(axis: .horizontal, gap: 4, cross: .center)
+                    node { layout(width: 31, height: 4) paint(color: midnight(), radius: 2) }
+                    node { layout(width: 9, height: 4) paint(color: midnight(), radius: 2) }
+                }
+                node {
+                    layout(width: .fill, grow: 1)
+                    stack(h: .center, v: .center)
+                    node { layout(width: 62, height: 10) paint(color: midnight(), radius: 3) transform(rotation_deg: -45) }
+                    node { layout(width: 34, height: 10) paint(color: midnight(), radius: 3) transform(translate_x: 10, translate_y: -20) }
+                    node { layout(width: 10, height: 34) paint(color: midnight(), radius: 3) transform(translate_x: 22, translate_y: -8) }
+                }
+                node { layout(width: .fill, height: 1) paint(color: Color(0.20,0.30,0.20,0.55)) }
+                node {
+                    layout(width: .fill, height: 25, pad_top: 6)
+                    linear(axis: .horizontal, gap: 2, cross: .stretch)
+                    for (bar in std::array{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17}) key(bar) {
+                        node {
+                            layout(width: (bar % 5 == 0 || bar % 5 == 3) ? 4.0f : (bar % 3 == 0 ? 2.5f : 1.5f))
+                            paint(color: midnight())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+func parcel_scale(docked: Bool, width: Float, dock_scale: Float) -> Float {
+    return docked ? dock_scale : compact_login(width) ? 0.23f : 1.0f;
+}
+
+@View RelayFlight {
+    let dock_scale: Float
+    let flight_motion: MotionSpec
+    let backdrop_motion: MotionSpec
+    let check_enabled: Bool = true
+    let docked: Bool
+    let paused: Bool
+    let width: Float
+    let flying: Bool
+    @Event on_check_service: () -> Void
+    @State compact_slot: Bool = false
+    @State running: Bool = false
+    @State scene_height: Float = 0.f
+
+    // Keep the artwork in window coordinates. Only the login orbit depends
+    // on the panel layout, so resizing at home never moves the parcel.
+    node {
+        layout(width: .fill, height: .fill, on_resize: { (w,h) => scene_height=h; compact_slot=compact_login(w); })
+        stack(h: .start, v: .start)
+        hit_test(policy: docked || flying || paused || !check_enabled ? .none : .passthrough)
+        timer(enabled: !running, on_timeout: { running = true; })
+        if (!compact_login(width)) {
+            node {
+                layout(width: login_panel_width(width), height: .fill, pad_bottom: 20)
+                stack(h: .center, v: .center)
+                layer(opacity: docked ? 0.0f : 1.0f)
+                transition(opacity: backdrop_motion)
+                hit_test(policy: .none)
+                RelayBackdrop(paused: paused)
+            }
+        }
+        node {
+            // Home centre = (32 + 100/2, 144/2). At login the centred
+            // panel has a 20-DIP bottom inset, or a compact caption slot.
+            layout(width: 330, height: 306)
+            transform(translate_x: (docked ? 82.f : compact_login(width) ? brand_inset(width < 695)+190.f :
+                                     login_panel_width(width)*.5f)-165.f,
+                      translate_y: (docked ? 72.f : compact_login(width) ? 30.5f :
+                                     (scene_height>0 ? scene_height : window.height())*.5f-10.f)-153.f)
+            transition(default_motion: flying ? flight_motion : MotionSpec{TweenSpec::linear(0)})
+            node {
+                layout(width: .fill, height: .fill)
+                // The bob settles on the same curve as the flight, even if
+                // the user signs in while the parcel is still rising.
+                transform(translate_y: docked || compact_login(width) ? 0.0f :
+                              running && !paused && !flying ? -5.0f : 4.0f, pivot_x: 0.5f, pivot_y: 0.5f,
+                          scale_x: parcel_scale(docked, width, dock_scale), scale_y: parcel_scale(docked, width, dock_scale))
+                // A breakpoint change needs only a short size adjustment, even in mid-flight.
+                transition(default_motion: compact_slot == compact_login(width) ? flight_motion : MotionSpec{TweenSpec::ease_out(0.18)},
+                           translate_y: docked || flying ? flight_motion : paused || compact_login(width) ? MotionSpec{TweenSpec::ease_out(0.20)} : float_motion())
+                RelayParcel(docked: docked, interactive: check_enabled && !docked && !flying && !paused,
+                            on_click: { on_check_service(); })
+            }
+        }
+    }
+}

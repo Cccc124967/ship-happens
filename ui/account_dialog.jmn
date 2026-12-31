@@ -1,0 +1,135 @@
+import "std"
+import "station_style.jmn"
+import "modal_sheet.jmn"
+import cpp "station_jobs.h"
+
+enum AccountSheet { closed, signup, recovery }
+
+@View AccountField {
+    let label: String
+    let value: String
+    let hint: String
+    let secure: Bool = false
+    let enabled: Bool = true
+    let autofocus: Bool = false
+    @Event on_change: (String) -> Void
+    @Event on_submit: () -> Void
+    node {
+        layout(width: .fill)
+        linear(axis: .vertical, gap: 5, cross: .stretch)
+        Text(content: label, size: 13.0f, weight: 600)
+        TextField(value: value, placeholder: hint, secure: secure, autofocus: autofocus,
+                  enabled: enabled, size: 15.0f, background_color: white_ink(),
+                  on_change: { (v) => on_change(v); }, on_submit: { (v) => on_submit(); })
+    }
+}
+
+@View AccountDialog {
+    let signup: Bool
+    let initial_name: String
+    let softness: Float
+    let closing: Bool
+    @Context theme: UITheme = UITheme::light()
+    @Event present: () -> Void
+    @Event dismiss: () -> Void
+    @State ready: Bool = false
+    @Event on_close: (String) -> Void
+    @State edited_name: std::optional<String> = std::nullopt
+    @State code: String = ""
+    @State secret: String = ""
+    @State confirmation: String = ""
+    @State error: String = ""
+    @State submitting: Bool = false
+    @State done: Bool = false
+    @State job: station::Job
+    @State tick: Int = 0
+
+    RelaySheet(width: std::min(408.f,window.width()-32.f), pad: window.height() < 530 ? 16 : 24,
+               gap: window.height() < 530 ? 8 : 12, surface: theme.palette.surface,
+               softness: softness, ready: ready, closing: closing, blocked: submitting,
+               present: { ready = true; present(); }, cancel: { dismiss(); }) {
+        node {
+            layout(width: .fill)
+            timer(enabled: closing, delay_ms: sheet_unmount_delay(), on_timeout: {
+                on_close(done ? edited_name.value_or(initial_name) : "");
+            })
+            Row(width: .fill, gap: 10) {
+                node {
+                    layout(width: 38, height: 38)
+                    stack(h: .center, v: .center)
+                    paint(color: done ? Color(0.87,0.96,0.90,1) : Color(0.92,0.93,1,1), radius: 12)
+                    Text(content: done ? "\uE73E" : signup ? "\uE8FA" : "\uE72E", family: "Segoe MDL2 Assets",
+                         size: 18.0f, color: done ? Color(0.13,0.46,0.28,1) : indigo())
+                }
+                Text(content: done ? (signup ? "注册成功" : "密码已重置") : (signup ? "注册账号" : "找回密码"),
+                     size: 23.0f, weight: 700)
+            }
+        }
+        // Keep the inputs scrollable at minimum window height, including their focus rings.
+        node {
+            layout(width: .fill, grow: 1, margin: -3)
+            linear(axis: .vertical, cross: .stretch)
+            ScrollView(height: .auto, grow: 1, chain: false, pad: 3) {
+                node {
+                    layout(width: .fill)
+                    linear(axis: .vertical, gap: window.height() < 530 ? 8 : 12, cross: .stretch)
+                    if (done) {
+                        Text(content: signup ? "现在可以使用新账号登录了。" : "现在可以使用新密码登录了。", color: quiet_ink())
+                    } else {
+                        Text(content: signup ? "请输入管理员发给你的一次性邀请码。" : "请输入管理员为这个账号生成的一次性重置码。",
+                             size: 13.0f, color: quiet_ink())
+                        AccountField(label: "账号", value: edited_name.value_or(initial_name),
+                                     hint: signup ? "3 至 32 个字符" : "需要重置密码的账号",
+                                     autofocus: signup || initial_name.empty(), enabled: !submitting, on_change: { (v) => edited_name = v; })
+                        AccountField(label: signup ? "邀请码" : "重置码", value: code, hint: signup ? "输入邀请码" : "输入重置码",
+                                     autofocus: !signup && !initial_name.empty(), enabled: !submitting, on_change: { (v) => code = v; })
+                        AccountField(label: signup ? "密码" : "新密码", value: secret, hint: "至少 12 个字符",
+                                     secure: true, enabled: !submitting, on_change: { (v) => secret = v; })
+                        AccountField(label: "确认密码", value: confirmation, hint: "再输入一次密码", secure: true,
+                                     enabled: !submitting, on_change: { (v) => confirmation = v; },
+                                     on_submit: { if (!submitting && !closing) submitting = true; })
+                    }
+                }
+            }
+        }
+        node {
+            layout(width: .fill)
+            linear(axis: .vertical, gap: 9, cross: .stretch)
+            timer(enabled: submitting, delay_ms: 24, restart: tick, on_timeout: {
+                if (!job.active()) {
+                    error.clear();
+                    if (secret != confirmation) {
+                        error = "两次输入的密码不一致";
+                        submitting = false;
+                    } else {
+                        job = station::submit_account(signup ? fs_api::AccountAction::Register : fs_api::AccountAction::ResetPassword,
+                                                      edited_name.value_or(initial_name), code, secret);
+                        ++tick;
+                    }
+                } else if (job.ready()) {
+                    error = job.result().message;
+                    job = station::Job{};
+                    submitting = false;
+                    if (error.empty()) {
+                        done = true;
+                        code.clear(); secret.clear(); confirmation.clear();
+                    }
+                } else { ++tick; }
+            })
+            if (!error.empty()) {
+                Text(content: error, size: 13.0f, color: Color(0.68,0.17,0.23,1), max_lines: 2, overflow: .ellipsis)
+            }
+            Row(width: .fill, main: .end, gap: 8) {
+                if (!done) {
+                    StationButton(label: "取消", kind: .quiet, enabled: !submitting, on_click: { if (!closing) dismiss(); })
+                }
+                StationButton(label: done ? "返回登录" : submitting ? "正在提交…" : signup ? "创建账号" : "重置密码",
+                              kind: .primary, enabled: !submitting, on_click: {
+                                  if (closing || submitting) return;
+                                  if (done) dismiss();
+                                  else submitting = true;
+                              })
+            }
+        }
+    }
+}

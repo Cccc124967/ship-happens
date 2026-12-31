@@ -1,0 +1,139 @@
+import "std"
+import "../../ui/motion_style.jmn"
+import "../../ui/station_style.jmn"
+import "controls.jmn"
+import "../../ui/elastic_rail.jmn"
+import cpp "player.h"
+import cpp "captions.h"
+import cpp "timeline_layout.h"
+
+@View FramePeek {
+    let time: Float
+    let precise: Bool
+    let box: cine::PeekLayout
+    @State shown: Bool = false
+    node {
+        layout(width: 174, height: box.height, pad: 5)
+        linear(axis: .vertical, gap: 2, cross: .center, main: .center)
+        paint(color: panel_ink(), radius: 14)
+        border(color: pearl(0.15f), width: 1, radius: 14)
+        shadow(color: Color(0.02,0.02,0.08,0.34), radius: 14, blur: 14, offset_y: 7)
+        hit_test(policy: .none)
+        timer(enabled: !shown, on_timeout: { shown = true; })
+        transform(scale_x: shown ? 1.0f : 0.85f, scale_y: shown ? 1.0f : 0.85f, pivot_y: 1.0f)
+        layer(opacity: shown ? 1.0f : 0.0f)
+        transition(default_motion: SpringSpec::snappy(), opacity: TweenSpec::ease_out(0.12f))
+        if (box.height > 30) {
+            Image(source: cine::preview(time), width: 164, height: 92, fit: .contain, radius: 10.0f)
+        }
+        Timecode(time: time, precise: precise)
+    }
+}
+
+// Dragging and hovering share the same cursor. Only dragging seeks the movie.
+// During playback suspend the clock for the drag, then restore it on release.
+@View Timeline {
+    let s: cine::State
+    let detailed: Bool = false
+    let clearance: Float = 0.0f
+    let cue: cine::CaptionBand
+    let limit: Float
+    @Event send: (Int,Float) -> Void
+    @State width: Float = 1.0f
+    @State origin: Float = 0.0f
+    @State track_top: Float = 0.0f
+    @State press_x: Float = 0.0f
+    @State scrubbing: Bool = false
+    @State cursor_x: Float = 0.0f
+    @State dragging: Bool = false
+    @State over: Bool = false
+    @State reveal: Bool = false
+    @State resume: Bool = false
+    @State visit: Int = 0
+    node {
+        // Center the wider pointer target over the visible track. Leave the
+        // gutters unclipped so both halves of an end-stop thumb can be grabbed.
+        layout(grow: 1, min_width: 0, margin_left: clearance, margin_right: clearance,
+               height: detailed ? 36 : 32, on_resize: { (w,h) => width = w; })
+        stack(h: .center, v: .center)
+        hover_within(on_change: { (h) =>
+            over = h; reveal = false;
+            if (!h && !dragging) send(cine::show_preview,0);
+            if (h) ++visit;
+        })
+        timer(enabled: over && !reveal, delay_ms: hover_delay_ms(), restart: visit, on_timeout: { reveal = over; if (over) send(cine::show_preview,1); })
+        ElasticRail(span: width, value: cine::ratio(s.position,s.duration), timeline: true, detailed: detailed,
+                    enabled: s.ready && s.duration > 0, tint: signal(), grip: signal(),
+                    scan: { (x,left,top) =>
+                        cursor_x = x; origin = left; track_top = top;
+                        if (dragging && !scrubbing && std::abs(x-press_x) >= 2.f) {
+                            scrubbing = true;
+                            send(cine::show_preview,1);
+                        }
+                    },
+                    grab: { (down) =>
+                        dragging = down;
+                        if (down) {
+                            press_x = cursor_x;
+                            resume = s.playing;
+                            if (resume) send(cine::toggle,0);
+                        } else {
+                            scrubbing = false;
+                            if (!over || !reveal) send(cine::show_preview,0);
+                            if (resume && !s.playing) send(cine::toggle,0);
+                            resume = false;
+                        }
+                    },
+                    change: { (ratio) => send(cine::seek,float(s.duration*ratio)); }) {
+            if (detailed) {
+                for (i in cine::ticks) key(i) {
+                    node {
+                        layout(width: 1.4f, height: i%10 == 0 ? 21 : i%5 == 0 ? 14 : 8)
+                        paint(color: pearl(i%10 == 0 ? 0.82f : 0.47f), radius: 0.7f)
+                        transform(translate_x: width*i/120.0f, translate_y: -6.0f)
+                    }
+                }
+            }
+            if (s.mark_a >= 0) {
+                node {
+                    layout(width: s.mark_b < 0 ? 2.0f : std::max(2.0f,width*cine::ratio(s.mark_b-s.mark_a,s.duration)), height: 11)
+                    paint(color: Color(1,0.78,0.34,0.95), radius: 3)
+                    transform(translate_x: width*cine::ratio(s.mark_a,s.duration), translate_y: detailed ? 10 : 0)
+                }
+            }
+            if (over && !dragging) {
+                node {
+                    layout(width: 2, height: 13)
+                    paint(color: pearl(0.8f), radius: 1)
+                    transform(translate_x: cursor_x-1, translate_y: detailed ? 10 : 0)
+                }
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .start, v: .center)
+            hit_test(policy: .none)
+            if (scrubbing || (over && reveal)) {
+                PositionedPeek(box: cine::place_peek(track_top,detailed,cue),
+                               x: std::max(12.0f-origin,std::min(limit-origin-174.0f,
+                                           std::clamp(cursor_x-87.0f,-38.0f,std::max(-38.0f,width-136.0f)))),
+                               time: float(s.duration*cursor_x/std::max(1.0f,width)), detailed: detailed)
+            }
+        }
+    }
+}
+
+@View PositionedPeek {
+    let box: cine::PeekLayout
+    let x: Float
+    let time: Float
+    let detailed: Bool
+    node {
+        layout(width: 174, height: 125)
+        stack(h: .center, v: .start)
+        transform(translate_x: x, translate_y: box.offset)
+        if (box.height > 0) {
+            FramePeek(time: time, precise: detailed, box: box)
+        }
+    }
+}

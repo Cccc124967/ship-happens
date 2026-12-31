@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <linearGradient id="trail" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#A8AEFF" stop-opacity=".25"/>
+      <stop offset=".55" stop-color="#747FF7"/>
+      <stop offset="1" stop-color="#414AE0"/>
+    </linearGradient>
+  </defs>
+  <circle cx="12" cy="12" r="9.5" stroke="#E1E5FA" stroke-width="2.5" fill="none"/>
+  <path d="m8.2 15 3.3-4.8m1 3.6L15.8 9" stroke="#464FE6" stroke-width="2.5" stroke-linecap="round"/>
+  <g id="moving">
+    <path d="M5.28 18.72A9.5 9.5 0 1 1 20.23 7.25" stroke="url(#trail)" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+    <circle cx="20.23" cy="7.25" r="2.1" fill="#414AE0"/>
+    <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12"
+                      dur="960ms" repeatCount="indefinite"/>
+  </g>
+</svg>

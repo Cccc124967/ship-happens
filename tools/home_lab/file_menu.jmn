@@ -1,0 +1,14 @@
+import "std"
+import "action_menu.jmn"
+import cpp "menu_items.h"
+
+@View FileMenu {
+    let x: Float
+    let y: Float
+    let items: lab::MenuItems
+    @Event act: (Int) -> Void
+    @Event finished: () -> Void
+    @State closing: Bool = false
+    ActionMenu(anchor_x: x, anchor_y: y, width: 172, items: items, closing: closing,
+               select_item: { (a) => act(a); }, dismiss: { closing = true; }, finished: { finished(); })
+}

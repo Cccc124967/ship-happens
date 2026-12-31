@@ -1,0 +1,117 @@
+import "std"
+import "controls.jmn"
+import "../../ui/station_style.jmn"
+
+// Sample contents of the two local documents. The host owns preview navigation.
+@View ArchiveEntry {
+    let images: Bool
+    let cover: Int
+    let name: String
+    let bytes: String
+    let tall: Bool
+    node {
+        layout(width: .fill, height: tall ? 60 : 36)
+        linear(axis: .horizontal, cross: .center, gap: 14)
+        if (images) {
+            node {
+                layout(width: tall ? 54 : 36, height: tall ? 34 : 23)
+                Artwork(id: cover, radius: tall ? 7 : 5)
+            }
+        }
+        node {
+            layout(grow: 1, min_width: 0)
+            Text(content: name, size: tall ? 15.0f : 14.0f, weight: 500, color: white_ink(),
+                 wrap: .none, max_lines: 1, overflow: .ellipsis)
+        }
+        Text(content: bytes, size: 13.0f, color: dark_muted(), wrap: .none)
+    }
+}
+
+@View ArchiveIndex {
+    let images: Bool
+    let h: Float
+    node {
+        layout(width: .fill, max_width: 520)
+        linear(axis: .vertical, cross: .stretch)
+        node {
+            layout(width: .fill, height: h >= 336 ? 70 : 40, pad_bottom: h >= 336 ? 12 : 4)
+            linear(axis: .horizontal, gap: 14, cross: .center)
+            if (images) {
+                node {
+                    layout(width: h >= 336 ? 54 : 36, height: h >= 336 ? 34 : 23)
+                    Artwork(id: 2, radius: h >= 336 ? 7 : 5)
+                }
+            }
+            Text(content: "压缩包内容", size: h >= 336 ? 21.0f : 17.0f, weight: 600, color: white_ink())
+            node { layout(grow: 1) }
+            Text(content: h < 202 ? "共 4 个文件" : "4 个文件", size: 13.0f, color: Color(1,0.79,0.48,1))
+        }
+        node { layout(width: .fill, height: 1) paint(color: shade(false)) }
+        ArchiveEntry(images: images, cover: 0, name: "雾岛清晨.psd", bytes: "39.4 MB", tall: h >= 336)
+        ArchiveEntry(images: images, cover: 3, name: "落日海岸.psd", bytes: "46.8 MB", tall: h >= 336)
+        if (h >= 164) {
+            ArchiveEntry(images: images, cover: 6, name: "月球漫游.ai", bytes: "8.6 MB", tall: h >= 336)
+        }
+        if (h >= 202) {
+            ArchiveEntry(images: images, cover: 1, name: "配色指南.pdf", bytes: "1.4 MB", tall: h >= 336)
+        }
+    }
+}
+
+@View TravelNote {
+    let images: Bool
+    let w: Float
+    let h: Float
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .horizontal, cross: .stretch)
+        if (images) {
+            node {
+                layout(width: w * (w >= 620 ? 0.43f : 0.32f))
+                Artwork(id: 0, radius: 0)
+            }
+        }
+        node {
+            layout(grow: 1, min_width: 0, pad_x: w >= 620 ? 36 : 16)
+            linear(axis: .vertical, cross: .start, main: .center, gap: h >= 240 ? 19 : 8)
+            Text(content: "六月二十一日    /    湖东码头", size: 13.0f, weight: 500, color: Color(0.53,0.87,0.79,1))
+            Text(content: "雾岛的第一班船", size: h >= 240 && w >= 620 ? 27.0f : 20.0f, weight: 700, color: white_ink())
+            node {
+                linear(axis: .vertical, cross: .start, gap: h >= 240 ? 10 : 4)
+                Text(content: "五点半，湖面还没有风。", size: 14.0f, color: Color(0.82,0.88,0.91,1))
+                Text(content: "船头划开雾，山就一层层亮起来。", size: 14.0f, color: Color(0.82,0.88,0.91,1))
+                if (h >= 170) {
+                    Text(content: "下次来，想在对岸多待一天。", size: 14.0f, color: Color(0.82,0.88,0.91,1))
+                }
+            }
+            if (h >= 278) {
+                node {
+                    layout(pad_top: 8)
+                    linear(axis: .horizontal, gap: 6)
+                    node { layout(width: 28, height: 8) paint(color: Color(0.18,0.60,0.57,1), radius: 4) }
+                    node { layout(width: 28, height: 8) paint(color: Color(0.56,0.88,0.79,1), radius: 4) }
+                    node { layout(width: 28, height: 8) paint(color: Color(1,0.92,0.70,1), radius: 4) }
+                    node { layout(width: 28, height: 8) paint(color: Color(1,0.56,0.34,1), radius: 4) }
+                }
+            }
+        }
+    }
+}
+
+@View FileInside {
+    let images: Bool
+    let id: Int
+    let w: Float
+    let h: Float
+    node {
+        layout(width: .fill, height: .fill, pad_x: lab::file(id).type.kind == station::FileKind::Archive ? 24 : 0)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        paint(color: lab::file(id).type.kind == station::FileKind::Archive ? Color(0.082,0.105,0.185,1) : Color(0.072,0.145,0.19,1))
+        if (lab::file(id).type.kind == station::FileKind::Archive) {
+            ArchiveIndex(h: h, images: images)
+        } else {
+            TravelNote(w: w, h: h, images: images)
+        }
+    }
+}

@@ -1,0 +1,52 @@
+import "std"
+import cpp "svg_icon.h"
+
+enum IconMotion { still, lift, drop, turn, unlink, tilt }
+
+func icon_shift(motion: IconMotion) -> Float {
+    if (motion == IconMotion::lift) return -3.0f;
+    if (motion == IconMotion::drop) return 2.0f;
+    if (motion == IconMotion::unlink || motion == IconMotion::tilt) return -1.0f;
+    return 0.0f;
+}
+
+// Mount a timer only for SVGs with an embedded rotation.
+@View SvgRotor {
+    let icon: station::SvgIcon
+    @State ready: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        timer(enabled: !ready, on_timeout: { ready = true; })
+        image(source: icon.moving, radius: 0, fit: .contain)
+        transform(rotation_deg: ready ? 360.0f : 0.0f)
+        transition(rotation_deg: TweenSpec::visible_loop(icon.period_seconds))
+    }
+}
+
+@View SvgGlyph {
+    let icon: station::SvgIcon
+    let size: Float = 24.0f
+    let motion: IconMotion = .still
+    let active: Bool = false
+    let pressed: Bool = false
+    node {
+        layout(width: size, height: size)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        if (icon.fixed) {
+            Image(source: icon.fixed, width: size, height: size, fit: .contain, radius: 0.0f)
+        }
+        if (icon.period_seconds > 0.0f) {
+            SvgRotor(icon: icon)
+        } else {
+            node {
+                layout(width: size, height: size)
+                image(source: icon.moving, fit: .contain, radius: 0)
+                transform(translate_x: active && motion == IconMotion::unlink ? 2.0f : 0.0f,
+                          translate_y: pressed ? 1.0f : active ? icon_shift(motion) : 0.0f,
+                          rotation_deg: !active ? 0.0f : motion == IconMotion::turn ? 90.0f : motion == IconMotion::tilt ? -16.0f : 0.0f)
+                transition(translate_x: SpringSpec::snappy(), translate_y: SpringSpec::snappy(), rotation_deg: SpringSpec::snappy())
+            }
+        }
+    }
+}

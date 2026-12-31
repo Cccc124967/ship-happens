@@ -1,0 +1,322 @@
+import "std"
+import "../../ui/station_style.jmn"
+import "../../ui/motion_style.jmn"
+import "controls.jmn"
+import "art.jmn"
+import "folder_art.jmn"
+import cpp "live_art.h"
+import "../../ui/file_icon.jmn"
+import "inside.jmn"
+import cpp "catalog.h"
+import cpp "movie_host.h"
+
+@View FocusedFolder {
+    @Context daylight: Bool = false
+    let w: Float
+    let h: Float
+    let animate: Bool
+    @State wake: Int = 0
+    node {
+        layout(width: .fill, height: .fill, pad_bottom: std::min(56.f,h*.32f))
+        stack(h: .center, v: .center)
+        paint(color: home_surface(daylight))
+        timer(enabled: animate && !wake && lab::animated(), delay_ms: lab::duration(220), on_timeout: { ++wake; })
+        FolderArt(size: std::min(std::min(w*.72f,h*.67f),262.f), trigger: wake)
+    }
+}
+
+// Turn the illustrated file into its contents only after it leaves the row.
+@View PreviewFace {
+    let allow_art: Bool
+    let art_token: String
+    let id: Int
+    let w: Float
+    let h: Float
+    let expanded: Bool
+    let retiring: Bool = false
+    @State sample_ready: Bool = !lab::animated()
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        if (lab::is_directory(id)) {
+            FocusedFolder(w: w, h: h, animate: expanded && !retiring)
+        } else if (lab::production) {
+            for (token in std::array{art_token}) key(token) {
+                LiveArt(id: id, token: token, initial: lab::opening_art(id,true,token),
+                        focus: true, retiring: retiring, animate: expanded && !retiring,
+                        padding: lab::has_player(id) ? std::clamp(375.f-h,0.f,40.f) : 0.f,
+                        size: std::min(std::min(w,h)*0.63f,238.0f))
+            }
+        } else if (!allow_art && lab::has_sample(id)) {
+            FileInside(id: id, w: w, h: h, images: false)
+        } else if (!allow_art || lab::file(id).illustration < 0) {
+            ArtPlaceholder(id: id, focus: true, animate: expanded && !retiring,
+                           padding: lab::has_player(id) ? std::clamp(375.f-h,0.f,40.f) : 0.f,
+                           size: std::min(std::min(w,h)*0.63f,238.0f))
+        } else if (lab::has_sample(id)) {
+            node {
+                layout(width: .fill, height: .fill, visibility: expanded && sample_ready ? .hidden : .visible)
+                timer(enabled: expanded && !sample_ready, delay_ms: lab::duration(300), on_timeout: { sample_ready = true; })
+                Artwork(id: lab::file(id).illustration, radius: 0)
+            }
+            node {
+                layout(width: .fill, height: .fill)
+                layer(opacity: expanded ? 1.0f : 0.0f)
+                transition(opacity: expanded ? lab_ease(190,100) : lab_ease(110,0))
+                FileInside(id: id, w: w, h: h, images: true)
+            }
+        } else {
+            // Show the whole image even in a very short window. Sample the
+            // same art for the soft surround instead of stretching the file.
+            node {
+                layout(width: .fill, height: .fill)
+                stack(h: .center, v: .center)
+                content_filter(effects: [Blur(22), Brightness(0.56)])
+                transform(scale_x: 1.18f, scale_y: 1.18f)
+                Artwork(id: lab::file(id).illustration, radius: 0)
+            }
+            node {
+                layout(width: .fill, height: .fill)
+                image(source: lab::cover(lab::file(id).illustration), fit: .contain, radius: 0)
+            }
+        }
+    }
+}
+
+// Deliberate one-time reveals ease in. Hiding replaces the keyed child
+// immediately so no outgoing layer can show a private picture.
+@View RevealOnce {
+    let id: Int
+    let art_token: String
+    let w: Float
+    let h: Float
+    @State shown: Bool = !lab::animated()
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: !shown, on_timeout: { shown = true; })
+        transform(scale_x: shown ? 1.0f : 0.965f, scale_y: shown ? 1.0f : 0.965f)
+        layer(opacity: shown ? 1.0f : 0.0f)
+        transition(default_motion: lab_ease(230,0), opacity: lab_ease(155,0))
+        PreviewFace(id: id, w: w, h: h, allow_art: true, art_token: art_token, expanded: true)
+    }
+}
+
+@View PageTurn {
+    let once: Bool
+    let allow_art: Bool
+    let art_token: String
+    let id: Int
+    let w: Float
+    let h: Float
+    let direction: Int
+    let first: Bool
+    let expanded: Bool
+    @State ready: Bool = !lab::animated()
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        timer(enabled: !ready, on_timeout: { ready = true; })
+        transform(translate_x: first || ready ? 0.0f : direction * 34.0f,
+                  scale_x: first || ready ? 1.0f : 1.045f, scale_y: first || ready ? 1.0f : 1.045f)
+        layer(opacity: first || ready ? 1.0f : 0.0f)
+        transition(default_motion: lab_motion(), opacity: lab_ease(220,0))
+        for (temporary in std::array{once}) key(temporary) {
+            if (temporary) {
+                RevealOnce(id: id, art_token: art_token, w: w, h: h)
+            } else {
+                PreviewFace(id: id, allow_art: allow_art, art_token: art_token, w: w, h: h, expanded: expanded)
+            }
+        }
+    }
+}
+
+// Retire the outgoing image as soon as the incoming one fully covers it.
+@View OutgoingFace {
+    let allow_art: Bool
+    let art_token: String
+    let id: Int
+    let w: Float
+    let h: Float
+    @State done: Bool = !lab::animated()
+    node {
+        layout(width: .fill, height: .fill, visibility: done ? .hidden : .visible)
+        timer(enabled: !done, delay_ms: lab::duration(300), on_timeout: { done = true; })
+        PreviewFace(id: id, allow_art: allow_art, art_token: art_token, w: w, h: h, expanded: true, retiring: true)
+    }
+}
+
+// Zoom within the final preview bounds, independent of virtualized rows.
+@View PreviewCover {
+    let data: lab::Library
+    let photo: Float
+    let w: Float
+    let h: Float
+    let expanded: Bool
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        transform(scale_x: expanded ? 1.f : .90f, scale_y: expanded ? 1.f : .90f, pivot_x: .5f, pivot_y: .5f)
+        clip(enabled: true, radius: 17.f*(1.f-photo))
+        layer(opacity: expanded ? 1.0f : 0.0f)
+        transition(scale_x: browse_motion(), scale_y: browse_motion(), opacity: expanded ? lab_ease(190,0) : lab_ease(140,0))
+        for (prior in std::array{data.previous}) key(prior) {
+            if (prior >= 0) {
+                OutgoingFace(id: prior, allow_art: !lab::is_directory(prior) && lab::automatic_art(prior,data.prefs), w: w, h: h,
+                             art_token: lab::is_directory(prior) ? "" : lab::art_key(prior,true,lab::automatic_art(prior,data.prefs)))
+            }
+        }
+        for (id in std::array{data.selected}) key(id) {
+            PageTurn(id: id, w: w, h: h, once: data.revealed, allow_art: !lab::is_directory(id) && lab::automatic_art(id,data.prefs),
+                     art_token: lab::is_directory(id) ? "" : lab::art_key(id,true,lab::automatic_art(id,data.prefs) ||
+                                          (data.revealed && lab::can_reveal(id))),
+                     direction: data.direction, first: data.previous < 0, expanded: expanded)
+        }
+    }
+}
+
+@View PreviewInfo {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let id: Int
+    let w: Float
+    let compact: Bool
+    let expanded: Bool
+    @Event act: (Int,Int) -> Void
+    node {
+        layout(width: .fill, height: compact ? 62 : 76, pad_x: compact ? 10 : 18)
+        linear(axis: .horizontal, gap: compact ? 3 : 9, cross: .center)
+        paint(color: home_surface(daylight), radius: 16)
+        layer(opacity: expanded ? 1.0f : 0.0f)
+        transform(translate_y: expanded ? 0.0f : 14.0f)
+        transition(translate_y: expanded ? lab_ease(260,80) : lab_ease(130,0),
+                   opacity: expanded ? lab_ease(260,80) : lab_ease(130,0))
+        node {
+            // Reserve the controls first. File name length never moves the arrows.
+            layout(width: lab::is_directory(id) ? w-(compact ? 94.f : 134.f) :
+                          compact ? std::min(218.f,w-236.f) : std::min(248.f,w-380.f), min_width: 0)
+            linear(axis: .vertical, gap: 4, cross: .stretch)
+            Tooltip(text: lab::file(id).name, delay_ms: hover_delay_ms()) {
+                Text(content: lab::file(id).name, color: home_ink(daylight), size: compact ? 15.0f : 18.0f, weight: 600, max_lines: 1, wrap: .none, overflow: .ellipsis)
+            }
+            Text(content: lab::is_directory(id) ? std::string("文件夹   ·   ")+lab::file(id).size :
+                          std::string(lab::file(id).type.label()) + "   ·   " + lab::file(id).size + "   ·   " + lab::file(id).time,
+                 size: 12.0f, color: home_muted(daylight), wrap: .none, max_lines: 1, overflow: .ellipsis)
+        }
+        node {
+            layout(grow: 1, min_width: compact ? 68 : 86)
+            linear(axis: .horizontal, gap: compact ? 4 : 6, main: .center, cross: .center)
+            LabAction(icon: lab::glyph_prev_up(daylight), hint: "上一个   ↑", small: compact, selected: true,
+                      enabled: data.count()>1, lift: -3, on_click: { act(lab::next,-1); })
+            LabAction(icon: lab::glyph_next_down(daylight), hint: "下一个   ↓", small: compact, selected: true,
+                      enabled: data.count()>1, lift: 3, on_click: { act(lab::next,1); })
+        }
+        if (!lab::is_directory(id)) {
+            if (!data.in_public) {
+                FileStar(saved: data.is_saved(id), light: false, toggle: { act(lab::star,id); })
+                LabAction(icon: lab::glyph_link(daylight), hint: "分享", tilt: -18, small: compact, enabled: !data.busy(), on_click: { act(lab::share,id); })
+            }
+            LabAction(icon: lab::glyph_more(daylight), hint: "详情和更多操作", lift: -2, small: compact, enabled: !data.busy(), on_click: { act(lab::info,id); })
+            LabAction(icon: lab::glyph_down(true), title: compact ? "" : "下载", hint: lab::production ? "下载" : "模拟下载", bright: true,
+                      small: compact, lift: 3, enabled: !data.busy(), on_click: { act(lab::download,id); })
+        }
+    }
+}
+
+@View FocusPreview {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let box: lab::MovieBox
+    let photo: Float
+    let inset: Float
+    let w: Float
+    let h: Float
+    @Event act: (Int,Int) -> Void
+    // Request focus after mount, including when transitions are disabled.
+    @State ready: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .start)
+        timer(enabled: !ready, on_timeout: { ready = true; })
+        hit_test(policy: data.closing ? .none : .passthrough)
+        input(enabled: !data.closing)
+        focus(enabled: !data.closing, tab_index: -1, request: ready ? data.nav_request : 0)
+        keyboard(text_input: false, on_key: { (ev) =>
+            if (!ev.pressed || data.modal != lab::none || data.closing || ev.modifiers != PointerModifiers::None) return false;
+            using Key = ::saya::Key;
+            if (ev.key == Key::Escape) { act(lab::back,0); return true; }
+            if (ev.key == Key::Left || ev.key == Key::Up) { act(lab::next,-1); return true; }
+            if (ev.key == Key::Right || ev.key == Key::Down) { act(lab::next,1); return true; }
+            return false;
+        })
+        node {
+            layout(width: .fill, height: 46)
+            hit_test(policy: data.immersive || photo>0 ? .none : .passthrough)
+            input(enabled: !data.immersive && photo==0)
+            layer(opacity: 1.f-photo)
+            node {
+                layout(width: .fill, height: .fill)
+                linear(axis: .horizontal, gap: 9, cross: .center)
+                layer(opacity: ready && !data.closing ? 1.0f : 0.0f)
+                transform(translate_x: ready && !data.closing ? 0.0f : 12.0f)
+                transition(default_motion: lab_motion(), opacity: data.closing ? lab_ease(100,0) : lab_ease(160,90))
+                LabAction(icon: lab::glyph_back(daylight), title: std::string("返回") + lab::view_title(data.page), hint: "返回   Esc",
+                          selected: true, lift: 0, on_click: { act(lab::back,0); })
+                if (!lab::is_directory(data.selected) && lab::can_reveal(data.selected) && !lab::automatic_art(data.selected,data.prefs)) {
+                    LabAction(icon: data.revealed ? lab::glyph_hide(daylight) : lab::glyph_eye(daylight),
+                              title: data.revealed ? "隐藏" : "查看一次", hint: "只在当前文件显示，离开后自动隐藏",
+                              small: w < 580, selected: true, on_click: { act(lab::reveal,data.selected); })
+                }
+                node { layout(grow: 1) }
+                Text(content: data.position(), size: 14.0f, weight: 600, color: home_ink(daylight))
+            }
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            stack(h: .end, v: .end)
+            layer(opacity: 1.f-photo)
+            hit_test(policy: data.immersive || photo>0 ? .none : .passthrough)
+            input(enabled: !data.immersive && photo==0)
+            node {
+                layout(width: w)
+                PreviewInfo(data: data, id: data.selected, w: w, compact: w < 600, expanded: ready && !data.closing,
+                            act: { (a,i) => act(a,i); })
+            }
+        }
+        // The same surface and hit area follow the HomeFrame edges. Neither
+        // the image source nor the one-time reveal is remounted in flight.
+        node {
+            layout(width: box.width, height: box.height, margin_left: inset*(1.f-photo), margin_top: 60.f*(1.f-photo))
+            stack(h: .center, v: .center)
+            cursor(style: lab::is_directory(data.selected) || data.photo_visible() || lab::has_player(data.selected) ||
+                          (lab::file(data.selected).type.kind != station::FileKind::Image && data.count()>1) ? .hand : .arrow)
+            input(on_click: {
+                if (lab::is_directory(data.selected)) act(lab::enter_folder,data.selected);
+                else if (lab::file(data.selected).type.kind == station::FileKind::Image) act(lab::toggle_photo,data.selected);
+                else if (lab::has_player(data.selected)) act(lab::open_action(data.selected),data.selected);
+                else act(lab::next,1);
+            })
+            PreviewCover(data: data, w: box.width, h: box.height, photo: photo, expanded: ready && !data.closing)
+            if (lab::is_directory(data.selected) || lab::has_player(data.selected)) {
+                node {
+                    layout(width: .fill, height: .fill, pad_bottom: lab::is_directory(data.selected) ?
+                           std::clamp((box.height-116.f)*.25f,8.f,26.f) : h < 300 ? 8 : 26)
+                    stack(h: .center, v: .end)
+                    layer(opacity: ready && !data.closing ? 1.f : 0.f)
+                    transition(opacity: data.closing ? lab_ease(65,0) : lab_ease(165,160))
+                    if (lab::is_directory(data.selected)) {
+                        LabAction(icon: lab::glyph_folder(true), title: "进入文件夹", bright: true, small: box.height < 150,
+                                  on_click: { act(lab::enter_folder,data.selected); })
+                    } else {
+                        LabAction(icon: lab::is_pdf(data.selected) ? lab::glyph_eye(true) : lab::glyph_movie_start(true), bright: true, small: h < 300,
+                                  title: lab::is_pdf(data.selected) ? "打开 PDF" : lab::is_music(data.selected) ? "打开播放器" : lab::production ? "播放视频" : "播放   00:24",
+                                  hint: lab::is_pdf(data.selected) ? "阅读与标注" : lab::is_music(data.selected) ? "打开音乐播放器" : lab::production ? "播放视频" : "播放暮色航线",
+                                  on_click: { act(lab::open_action(data.selected),data.selected); })
+                    }
+                }
+            }
+        }
+    }
+}

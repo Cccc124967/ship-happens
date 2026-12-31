@@ -1,0 +1,82 @@
+import "std"
+import "controls.jmn"
+import "../../ui/pdf/password_lock.jmn"
+import "../../ui/station_style.jmn"
+import cpp "quick_pdf.h"
+
+// The parent owns keyboard focus, file switching and the enclosing sheet.
+// Each file has a fresh mount, including its page counter and pending frame.
+@View QuickPdf {
+    @Context daylight: Bool = false
+    let source: relaypdf::Source
+    let turn: Int
+    let closing: Bool
+    @Event reveal: () -> Void
+    @State book: lab::QuickPdfState
+    @State pulse: Int = 0
+    @State width: Float = 400.f
+    node {
+        layout(width: .fill, height: .fill, on_resize: { (w,h) => width=w; })
+        linear(axis: .vertical, cross: .stretch, gap: 5)
+        paint(color: plain())
+        clip(enabled: true, radius: 0)
+        hit_test(policy: closing ? .none : .passthrough)
+        timer(enabled: !closing && !source.empty() && book.pending(turn),
+              delay_ms: book.motion.ms ? 12 : 16, restart: pulse, on_timeout: {
+            if (!closing && !source.empty()) {
+                const bool opening = book.page < 0;
+                book.tick(source,turn,width,!saya::Window::system_reduced_motion());
+                if (opening && book.page >= 0) reveal();
+                ++pulse;
+            }
+        })
+        node {
+            layout(width: .fill, grow: 1, min_height: 0, pad_top: 7, pad_x: 7)
+            stack(h: .center, v: .center)
+            clip(enabled: true, radius: 0)
+            hit_test(policy: .none)
+            if (book.previous) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    transform(translate_x: -book.motion.distance*book.motion.progress)
+                    layer(opacity: 1.f-book.motion.progress*book.motion.progress*book.motion.progress)
+                    image(source: book.previous, fit: .contain, radius: 0)
+                }
+            }
+            if (book.image) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    transform(translate_x: book.motion.distance*(1.f-book.motion.progress))
+                    layer(opacity: book.motion.progress)
+                    image(source: book.image, fit: .contain, radius: 0)
+                }
+            } else if (book.password) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    linear(axis: .vertical, main: .center, cross: .center, gap: 8)
+                    PdfLock(opening: false, active: false, opened: {})
+                    Text(content: "此 PDF 需要密码", color: home_ink(daylight), weight: 600, size: 16.f)
+                    Text(content: "请在 PDF 阅读器中解锁", color: home_muted(daylight), size: 13.f)
+                }
+            } else if (book.page >= 0) {
+                Text(content: book.count ? "此页无法显示" : "无法预览此 PDF",
+                     color: home_muted(daylight), size: 14.f)
+            }
+        }
+        if (book.count > 0) {
+            node {
+                layout(width: .fill, height: 38, pad_bottom: 6)
+                linear(axis: .horizontal, main: .center, cross: .center, gap: 6)
+                LabAction(focusable: false, icon: lab::glyph_prev(daylight), hint: "上一页   ←", small: true, selected: true,
+                          enabled: !closing && book.target > 0, lift: 0, on_click: { book.step(-1); })
+                node {
+                    layout(width: 104)
+                    stack(h: .center, v: .center)
+                    Text(content: book.label(), color: home_ink(daylight), size: 14.f, weight: 600, wrap: .none)
+                }
+                LabAction(focusable: false, icon: lab::glyph_next(daylight), hint: "下一页   →", small: true, selected: true,
+                          enabled: !closing && book.target+1 < book.count, lift: 0, on_click: { book.step(1); })
+            }
+        }
+    }
+}

@@ -1,0 +1,86 @@
+import "std"
+import "station_style.jmn"
+
+// Only the artwork moves. The label and the hit target stay still, including
+// while the thumb pushes the end of the capsule out of shape.
+@View RelaySwitch {
+    let checked: Bool
+    let label: String = ""
+    let compact: Bool = false
+    let focusable: Bool = true
+    let speed_scale: Float = 1.0f
+    @Event on_change: (Bool) -> Void
+    @State hovered: Bool = false
+    @State pressed: Bool = false
+    @State ring: Bool = false
+    @State destination: Int = -1
+    @State phase: Int = 0
+    node {
+        layout(height: compact ? 32 : 30)
+        linear(axis: .horizontal, gap: 12, cross: .center)
+        cursor(style: .hand)
+        focus(enabled: focusable, on_state: { (f,v) => ring = f && v; })
+        input(on_state: { (h,p) => hovered = h; pressed = p; }, on_click: { on_change(!checked); })
+
+        // Observe the controlled value so keyboard shortcuts get the same hit.
+        // Seed on mount. Reversals replace the pending phase without remounting.
+        timer(enabled: destination != int(checked) || phase != 0,
+              restart: int(checked)*8 + (destination != int(checked) ? 4 : phase),
+              delay_ms: destination != int(checked) ? 0 : int(speed_scale*(phase == 1 ? 88 : phase == 2 ? 58 : 82)),
+              on_timeout: {
+                  if (destination != int(checked)) {
+                      phase = destination < 0 || speed_scale <= 0 ? 0 : 1;
+                      destination = int(checked);
+                  } else phase = phase == 3 ? 0 : phase+1;
+              })
+        if (!label.empty()) {
+            Text(content: label, size: 14.0f, weight: 500,
+                 color: hovered || ring || checked ? white_ink() : dark_muted())
+        }
+        SwitchArtwork(checked: checked, compact: compact, ring: ring, hovered: hovered,
+                      pressed: pressed && speed_scale > 0, speed_scale: speed_scale,
+                      phase: speed_scale <= 0 || destination < 0 ? 0 : destination != int(checked) ? 1 : phase)
+    }
+}
+
+// 1: stretch through the throw, 2: compress on contact, 3: recoil, 0: settle.
+func switch_motion(phase: Int, scale: Float) -> TweenSpec {
+    if (phase == 1) return TweenSpec::bezier(0.105f*scale,0.24f,0.03f,0.66f,0.96f);
+    return TweenSpec::ease_out((phase == 2 ? 0.052f : phase == 3 ? 0.078f : 0.135f)*scale);
+}
+
+@View SwitchArtwork {
+    let checked: Bool
+    let compact: Bool
+    let ring: Bool
+    let hovered: Bool
+    let pressed: Bool
+    let speed_scale: Float
+    let phase: Int
+    node {
+        layout(width: compact ? 36 : 40, height: compact ? 21 : 22)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        shadow(color: ring ? indigo() : Color(0,0,0,0), radius: 11, blur: 0,
+               offset_x: 0, offset_y: 0, spread: ring ? 3 : 0)
+        node {
+            layout(width: .fill, height: .fill)
+            paint(color: checked ? signal() : hovered ? Color(0.39,0.42,0.55,1) : Color(0.30,0.33,0.44,1), radius: 11)
+            transform(translate_x: phase == 2 ? (checked ? 1.0f : -1.0f) : 0.0f,
+                      scale_x: phase == 2 ? 1.055f : phase == 3 ? 0.985f : 1.0f,
+                      scale_y: phase == 2 ? 1.065f : pressed ? 0.94f : 1.0f)
+            transition(default_motion: switch_motion(phase,speed_scale),
+                       background_color: TweenSpec::ease_out(0.14f*speed_scale))
+        }
+        node {
+            layout(width: compact ? 15 : 18, height: compact ? 15 : 18)
+            paint(color: checked ? midnight() : white_ink(), radius: 9)
+            transform(translate_x: (checked ? 1.0f : -1.0f)*((compact ? 7.5f : 9.0f) +
+                          (pressed ? -1.5f : phase == 2 ? 2.8f : phase == 3 ? -2.0f : 0.0f)),
+                      scale_x: pressed || phase == 1 ? 1.17f : phase == 2 ? 0.78f : phase == 3 ? 1.09f : 1.0f,
+                      scale_y: pressed || phase == 1 ? 0.88f : phase == 2 ? 1.15f : phase == 3 ? 0.94f : 1.0f)
+            transition(default_motion: switch_motion(phase,speed_scale),
+                       background_color: TweenSpec::ease_out(0.12f*speed_scale))
+        }
+    }
+}

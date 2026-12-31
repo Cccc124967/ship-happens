@@ -1,0 +1,197 @@
+import "std"
+import "editor.jmn"
+import "../../ui/station_style.jmn"
+import "controls.jmn"
+import "account.jmn"
+import cpp "catalog.h"
+import cpp "clip_model.h"
+
+@View AccountInput {
+    @Context daylight: Bool = false
+    let label: String
+    let value: String
+    let hint: String
+    let secret: Bool = true
+    let enabled: Bool = true
+    let limit: Int = 0
+    @Event edit: (String) -> Void
+    node {
+        layout(width: .fill, height: 37)
+        linear(axis: .horizontal, gap: 8, cross: .center)
+        node {
+            layout(width: 68)
+            Text(content: label, size: 14.0f, weight: 500, color: home_ink(daylight), wrap: .none)
+        }
+        node {
+            layout(grow: 1, min_width: 0)
+            RelayTextField(value: value, placeholder: hint, size: 14.0f, max_length: limit, secure: secret, enabled: enabled,
+                      select_on_focus: true, background_color: home_bg(daylight), border_color: home_rule(daylight),
+                      text_color: home_ink(daylight), placeholder_color: home_muted(daylight), caret_color: home_accent(daylight),
+                      focus_color: home_accent(daylight), on_change: { (v) => edit(v); })
+        }
+    }
+}
+
+// Profile changes only affect the local presentation of this login.
+@View AccountIdentity {
+    @Context daylight: Bool = false
+    let account: String
+    node {
+        layout(width: .fill, height: 22)
+        linear(axis: .horizontal, gap: 8, cross: .center)
+        node {
+            layout(width: 68)
+            Text(content: "登录账号", size: 14.f, weight: 500, color: home_ink(daylight))
+        }
+        node {
+            layout(grow: 1, min_width: 0)
+            Text(content: account, size: 14.f, weight: 600, color: home_ink(daylight),
+                 wrap: .none, overflow: .ellipsis, max_lines: 1)
+        }
+        Text(content: "头像与昵称仅本机可见", size: 12.f, color: home_muted(daylight), wrap: .none)
+    }
+}
+
+@View PasswordResetForm {
+    @Context daylight: Bool = false
+    let account: String
+    let blocked: Bool
+    let closing: Bool
+    @Event back: () -> Void
+    @Event submitting: (Bool) -> Void
+    @Event done: () -> Void
+    @State request: lab::PasswordReset
+    @State syncing: Bool = lab::clip_busy()
+    @State tick: Int = 0
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, gap: 12, cross: .stretch)
+        timer(enabled: request.active() || syncing, delay_ms: 32, restart: tick, on_timeout: {
+            ++tick;
+            syncing = lab::clip_busy();
+            if (request.ready()) {
+                const bool succeeded = request.finish();
+                submitting(false);
+                if (succeeded) done();
+            }
+        })
+        node {
+            layout(width: .fill, height: 36)
+            linear(axis: .horizontal, gap: 10, cross: .center)
+            timer(enabled: closing, on_timeout: { request.clear(); })
+            LabAction(icon: lab::glyph_back(daylight), hint: "返回账号设置", selected: true, small: true,
+                      enabled: !request.active() && !closing, lift: 0,
+                      on_click: { if (!request.active()) { request.clear(); back(); } })
+            Text(content: "更换密码", size: 20.f, weight: 700, color: home_ink(daylight))
+        }
+        node {
+            layout(width: .fill, height: 64, pad_x: 13)
+            linear(axis: .vertical, gap: 4, main: .center, cross: .stretch)
+            paint(color: home_rule(daylight), radius: 12)
+            Text(content: "当前账号  ·  " + account, size: 14.f, weight: 600, color: home_ink(daylight),
+                 wrap: .none, max_lines: 1, overflow: .ellipsis)
+            Text(content: "使用管理员发放的一次性重置码，成功后将退出登录。", size: 13.f, color: home_muted(daylight))
+        }
+        AccountInput(label: "重置码", hint: "管理员发放的重置码", value: request.code,
+                     enabled: !request.active() && !closing,
+                     edit: { (v) => request.code = v; request.error.clear(); })
+        AccountInput(label: "新密码", hint: "至少 12 个字符", value: request.password,
+                     enabled: !request.active() && !closing,
+                     edit: { (v) => request.password = v; request.error.clear(); })
+        AccountInput(label: "确认密码", hint: "再次输入新密码", value: request.confirmation,
+                     enabled: !request.active() && !closing,
+                     edit: { (v) => request.confirmation = v; request.error.clear(); })
+        node { layout(grow: 1) }
+        node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+        node {
+            layout(width: .fill, height: 40)
+            linear(axis: .horizontal, gap: 6, cross: .center)
+            node {
+                layout(grow: 1, min_width: 0)
+                Text(content: blocked || syncing ? "请等待当前操作完成" : request.error,
+                     color: blocked || syncing ? home_muted(daylight) : home_danger(daylight), size: 12.f, wrap: .word, max_lines: 2, overflow: .ellipsis)
+            }
+            LabAction(icon: lab::glyph_close(daylight), title: "取消", small: true,
+                      enabled: !request.active() && !closing,
+                      on_click: { if (!request.active()) { request.clear(); back(); } })
+            LabAction(icon: lab::glyph_check(true), title: request.active() ? "正在提交…" : "确认更换",
+                      bright: true, enabled: !blocked && !syncing && !request.active() && !closing,
+                      on_click: {
+                          syncing = lab::clip_busy();
+                          if (request.submit(account, blocked || syncing || closing)) submitting(true);
+                      })
+        }
+    }
+}
+
+// Demo credentials live only for this visit. Replacing this keyed view drops
+// the fields. There is deliberately no API or settings write in this flow.
+@View AccountActionForm {
+    @Context daylight: Bool = false
+    let removing: Bool
+    let initial_code: String
+    @Event back: () -> Void
+    @State code: std::optional<String> = std::nullopt
+    @State password: String = ""
+    @State confirmation: String = ""
+    @State error: String = ""
+    @State finished: Bool = false
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, gap: 12, cross: .stretch)
+        node {
+            layout(width: .fill, height: 36)
+            linear(axis: .horizontal, gap: 10, cross: .center)
+            LabAction(icon: lab::glyph_back(daylight), hint: "返回账号设置", selected: true, small: true, lift: 0, on_click: { back(); })
+            Text(content: removing ? "删除账户" : "更换密码", size: 20.0f, weight: 700, color: home_ink(daylight))
+            node { layout(grow: 1) }
+            Text(content: "离线演示", size: 13.0f, color: home_muted(daylight))
+        }
+        if (finished) {
+            node {
+                layout(width: .fill, grow: 1)
+                linear(axis: .vertical, main: .center, cross: .center, gap: 14)
+                Text(content: "演练完成", size: 21.0f, weight: 700, color: home_accent(daylight))
+                Text(content: removing ? "没有删除任何账户、文件或分享。" : "没有更改真实密码。", size: 14.0f, color: home_muted(daylight))
+                LabAction(icon: lab::glyph_back(true), title: "返回账号设置", bright: true, on_click: { back(); })
+            }
+        } else {
+            node {
+                layout(width: .fill, height: 62, pad_x: 13)
+                linear(axis: .vertical, gap: 4, main: .center, cross: .start)
+                paint(color: removing ? Color(1,0.44,0.49,0.1) : home_rule(daylight), radius: 12)
+                Text(content: removing ? "删除会永久移除账户、文件和分享，无法恢复。" : "使用管理员发放的一次性重置码，重置后须重新登录。",
+                     size: 13.0f, weight: 600, color: removing ? home_danger(daylight) : home_ink(daylight))
+                Text(content: "仅演练流程。识别码填 RELAY，请勿使用真实密码。", size: 13.0f, color: home_muted(daylight))
+            }
+            AccountInput(label: "识别码", hint: "演示码 RELAY", value: code.value_or(initial_code),
+                         edit: { (v) => code = v; error.clear(); })
+            AccountInput(label: removing ? "当前密码" : "新密码", hint: removing ? "使用示例密码" : "至少 12 个字符",
+                         value: password, edit: { (v) => password = v; error.clear(); })
+            AccountInput(label: removing ? "确认短语" : "确认密码", hint: removing ? "输入 delete my account" : "再次输入新密码",
+                         secret: !removing, value: confirmation, edit: { (v) => confirmation = v; error.clear(); })
+            node { layout(grow: 1) }
+            node { layout(width: .fill, height: 1) paint(color: home_rule(daylight)) }
+            node {
+                layout(width: .fill, height: 40)
+                linear(axis: .horizontal, gap: 6, cross: .center)
+                node {
+                    layout(grow: 1, min_width: 0)
+                    Text(content: error, color: home_danger(daylight), size: 12.0f)
+                }
+                LabAction(icon: lab::glyph_close(daylight), title: "取消", small: true, on_click: { back(); })
+                LabAction(icon: removing ? lab::glyph_trash(daylight) : lab::glyph_check(true),
+                          title: removing ? "模拟删除" : "模拟改密", danger: removing, bright: !removing,
+                          on_click: {
+                              error = lab::demo_account_error(removing,code.value_or(initial_code),password,confirmation);
+                              if (error.empty()) {
+                                  password.clear();
+                                  confirmation.clear();
+                                  code = "";
+                                  finished = true;
+                              }
+                          })
+            }
+        }
+    }
+}

@@ -1,0 +1,70 @@
+import "std"
+import "motion_style.jmn"
+import "station_style.jmn"
+import cpp "window_chrome.h"
+
+@View CaptionDragArea {
+    let inset: Float = 0.0f
+    @Content children
+    node {
+        layout(grow: 1, height: .fill, pad_left: inset)
+        linear(axis: .horizontal, gap: 13, cross: .center)
+        window_drag()
+        children()
+    }
+}
+
+@View CaptionButton {
+    let glyph: String
+    let label: String
+    let close_button: Bool = false
+    let inverse: Bool = false
+    let selected: Bool = false
+    let glyph_size: Float = 10.0f
+    @Event on_click: () -> Void
+    @State over: Bool = false
+    @State down: Bool = false
+    @State ring: Bool = false
+    Tooltip(text: label, placement: .bottom, delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: 44, height: .fill)
+            stack(h: .center, v: .center)
+            paint(color: close_button && (over || down) ? (down ? Color(0.72,0.12,0.18,1) : Color(0.85,0.17,0.22,1)) :
+                         inverse ? Color(1,1,1,down ? 0.18f : over ? 0.10f : 0.0f) :
+                         down ? hairline() : over ? Color(0.91,0.93,0.99,1) : Color(0,0,0,0))
+            border(color: ring ? indigo() : Color(0,0,0,0), width: 2)
+            transition(background_color: TweenSpec::ease_out(0.12))
+            focus(on_state: { (f, visible) => ring = f && visible; })
+            input(on_state: { (h, p) => over = h; down = p; }, on_click: { on_click(); })
+            node {
+                text(content: glyph, family: "Segoe MDL2 Assets", size: glyph_size,
+                     color: selected ? home_accent(!inverse) : inverse || (close_button && (over || down)) ? white_ink() : midnight())
+            }
+        }
+    }
+}
+
+@View CaptionPin {
+    let inverse: Bool
+    let initial: Bool
+    @State pinned: std::optional<bool> = std::nullopt
+    CaptionButton(glyph: pinned.value_or(initial) ? "\uE842" : "\uE840", glyph_size: 13.f,
+                  inverse: inverse, selected: pinned.value_or(initial), label: pinned.value_or(initial) ? "取消置顶" : "窗口置顶",
+                  on_click: { pinned = station::set_window_pinned(window, !pinned.value_or(initial)); })
+}
+
+@View WindowControls {
+    let inverse: Bool = false
+    let pinnable: Bool = false
+    node {
+        // Leave the SDK's six-DIP resize grip clear until the window is maximized.
+        layout(height: 34, align_self: .start, pad_top: station::is_window_maximized(window) ? 0 : 6,
+               pad_right: station::is_window_maximized(window) ? 0 : 6)
+        linear(axis: .horizontal, cross: .stretch)
+        if (pinnable) { CaptionPin(inverse: inverse, initial: station::is_window_pinned(window)) }
+        CaptionButton(glyph: "\uE921", inverse: inverse, label: "最小化", on_click: { window.minimize(); })
+        CaptionButton(glyph: station::is_window_maximized(window) ? "\uE923" : "\uE922",
+                      inverse: inverse, label: station::is_window_maximized(window) ? "还原" : "最大化", on_click: { station::toggle_window_size(window); })
+        CaptionButton(glyph: "\uE8BB", inverse: inverse, label: "关闭", close_button: true, on_click: { window.request_close(); })
+    }
+}

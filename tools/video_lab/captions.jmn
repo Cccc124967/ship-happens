@@ -1,0 +1,100 @@
+import "std"
+import "controls.jmn"
+import "../../ui/station_style.jmn"
+import cpp "captions.h"
+
+func caption_ink(ink: Int) -> Color {
+    return ink == 1 ? Color(1,0.9,0.46,1) : ink == 2 ? signal() : white_ink();
+}
+
+// Draw the edges as text as well, so they keep the same line boxes and
+// typeface at any DPI. All copies sit in one non-interactive layer.
+@View CueLine {
+    let value: String
+    let size: Float
+    let available: Float
+    let outlined: Bool
+    let ink: Int
+    let secondary: Bool
+    node {
+        layout(max_width: available)
+        stack(h: .center, v: .center)
+        if (outlined) {
+            for (edge in cine::edge_samples) key(edge.id) {
+                node {
+                    layout(max_width: available)
+                    text(content: value, size: size, weight: 600, color: Color(0.02,0.025,0.06,0.84),
+                         wrap: .word, align: .center, max_lines: secondary ? 3 : 2, overflow: .ellipsis)
+                    transform(translate_x: edge.x*size*0.056f, translate_y: edge.y*size*0.056f+0.45f)
+                }
+            }
+        }
+        node {
+            layout(max_width: available)
+            text(content: value, size: size, weight: 600, color: caption_ink(ink),
+                 wrap: .word, align: .center, max_lines: secondary ? 3 : 2, overflow: .ellipsis)
+        }
+    }
+}
+
+// The film, subtitles and controls are siblings. Hiding the controls must
+// never affect text opacity. Only the exclusion distances are animated.
+@View CaptionOverlay {
+    let s: cine::State
+    let prefs: cine::Captions
+    let width: Float
+    let height: Float
+    let clear_width: Float
+    let clear_bottom: Float
+    @Event measure: (Float) -> Void
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .center, v: .end)
+        hit_test(policy: .none)
+        node {
+            stack(h: .center, v: .end)
+            transform(translate_x: (clear_width-width)*0.5f,
+                      translate_y: -std::max(clear_bottom,cine::natural_margin(s,width,height,prefs.margin)))
+            transition(translate_x: player_edge_motion(), translate_y: player_edge_motion())
+            if (!s.subtitle_text.empty()) {
+                node {
+                    layout(max_width: clear_width-22.0f, pad_x: 10, pad_y: 4,
+                           on_resize: { (w,h) => measure(h); })
+                    linear(axis: .vertical, cross: .center, gap: 2)
+                    paint(color: Color(0.018,0.026,0.068,prefs.backing ? 0.72f : 0.0f), radius: 9)
+                    transition(background_color: TweenSpec::ease_out(0.15f))
+                    CueLine(value: cine::primary(s.subtitle_text), size: float(prefs.size), ink: prefs.ink, secondary: false,
+                            available: clear_width-44.0f, outlined: prefs.outlined)
+                    if (s.subtitle_text.find('\n') != std::string::npos) {
+                        CueLine(value: cine::secondary(s.subtitle_text), size: std::max(14.0f,prefs.size*0.74f), ink: prefs.ink,
+                                secondary: true, available: clear_width-44.0f, outlined: prefs.outlined)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@View DropHint {
+    @State up: Bool = false
+    node {
+        layout(width: .fill, height: .fill, pad: 18)
+        stack(h: .center, v: .center)
+        hit_test(policy: .none)
+        paint(color: Color(0.035,0.045,0.11,0.42))
+        timer(enabled: !up, on_timeout: { up = true; })
+        node {
+            layout(width: .fill, height: .fill)
+            border(color: signal(), width: 2, radius: 22)
+        }
+        node {
+            layout(pad_x: 25, pad_y: 16)
+            linear(axis: .horizontal, cross: .center, gap: 12)
+            paint(color: panel_ink(), radius: 17)
+            transform(scale_x: up ? 1.0f : 0.85f, scale_y: up ? 1.0f : 0.85f)
+            transition(default_motion: SpringSpec::snappy())
+            Image(source: cine::glyph(cine::caption_icon), width: 26, height: 26, radius: 0.0f, tint: signal())
+            Text(content: "松开以加载字幕", color: white_ink(), size: 17.0f, weight: 600)
+        }
+    }
+}

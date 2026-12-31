@@ -1,0 +1,276 @@
+import "std"
+import "controls.jmn"
+import "preview.jmn"
+import "art.jmn"
+import "quick_player.jmn"
+import "quick_pdf.jmn"
+import cpp "quick_source.h"
+import "../../ui/file_icon.jmn"
+import "../../ui/svg_icon.jmn"
+import "../../ui/station_style.jmn"
+import "../../ui/motion_style.jmn"
+import "../../ui/modal_sheet.jmn"
+import cpp "catalog.h"
+import cpp "live_art.h"
+
+// Only fields already present in the list are populated. Extended details
+// are reserved for server metadata, never inferred from a file name.
+func quick_field(kind: station::FileKind, second: Bool) -> String {
+    using Kind = station::FileKind;
+    if (kind == Kind::Audio) return second ? "时长" : "艺术家";
+    if (kind == Kind::Video) return second ? "时长" : "分辨率";
+    if (kind == Kind::Pdf) return second ? "页数" : "作者";
+    if (kind == Kind::Image) return second ? "拍摄时间" : "分辨率";
+    return "";
+}
+
+@View QuickField {
+    @Context daylight: Bool = false
+    let title: String
+    let value: String
+    node {
+        layout(grow: 1, min_width: 0, height: 25)
+        linear(axis: .horizontal, gap: 8, cross: .center)
+        Column(width: 56) {
+            Text(content: title, size: 13.f, color: home_muted(daylight), wrap: .none)
+        }
+        node {
+            layout(grow: 1, min_width: 0)
+            linear(axis: .vertical, cross: .stretch)
+            Tooltip(text: value, delay_ms: hover_delay_ms()) {
+                Text(content: value.empty() ? "—" : value, color: value.empty() ? home_muted(daylight) : home_ink(daylight),
+                     size: 13.f, weight: 500, max_lines: 1, wrap: .none, overflow: .ellipsis)
+            }
+        }
+    }
+}
+
+@View QuickDetails {
+    @Context daylight: Bool = false
+    let directory: String
+    let lifetime: String
+    let id: Int
+    node {
+        layout(width: .fill, pad_x: 5)
+        linear(axis: .vertical, gap: 3, cross: .stretch)
+        node {
+            layout(width: .fill, height: 36)
+            linear(axis: .horizontal, gap: 9, cross: .center)
+            node {
+                layout(height: 24, pad_x: 8)
+                stack(h: .center, v: .center)
+                paint(color: home_bg(daylight), radius: 7)
+                Text(content: lab::file(id).type.badge(), size: 12.f, weight: 700, color: home_accent(daylight), wrap: .none)
+            }
+            node {
+                layout(grow: 1, min_width: 0)
+                linear(axis: .vertical, cross: .stretch)
+                Tooltip(text: lab::file(id).name, delay_ms: hover_delay_ms()) {
+                    Text(content: lab::file(id).name, size: 18.f, weight: 700, color: home_ink(daylight),
+                         max_lines: 1, wrap: .none, overflow: .ellipsis)
+                }
+            }
+            Text(content: lab::file(id).size, size: 14.f, weight: 600, color: home_muted(daylight), wrap: .none)
+        }
+        Row(width: .fill, gap: 16) {
+            QuickField(title: "文件类型", value: lab::file(id).type.label())
+            QuickField(title: lab::public_item(id) ? "发布者" : "所在目录", value: directory)
+        }
+        Row(width: .fill, gap: 16) {
+            QuickField(title: lab::public_item(id) ? "发布时间" : "上传时间", value: lab::file(id).time)
+            QuickField(title: "保存时间", value: lifetime)
+        }
+        if (!quick_field(lab::file(id).type.kind,false).empty()) {
+            Row(width: .fill, gap: 16) {
+                QuickField(title: quick_field(lab::file(id).type.kind,false), value: "")
+                QuickField(title: quick_field(lab::file(id).type.kind,true), value: "")
+            }
+        }
+    }
+}
+
+// Debounce uncached network requests independently of the motion setting.
+// A held arrow can cross many entries without queuing a decoder per entry.
+@View QuickArtwork {
+    @Context daylight: Bool = false
+    let id: Int
+    let closing: Bool
+    let turn: Int
+    @State load: lab::QuickLoad
+    @State revealed: Bool = false
+    @State covered: Bool = false
+    @State pulse: Int = 0
+    @State w: Float = 400.f
+    @State h: Float = 180.f
+    node {
+        layout(width: .fill, grow: 1, min_height: 0, on_resize: { (x,y) => w=x; h=y; })
+        stack(h: .center, v: .center)
+        paint(color: home_bg(daylight), radius: 16)
+        clip(enabled: true, radius: 16)
+        timer(enabled: !closing && (!pulse || (lab::has_player(id) && !load.done)),
+              delay_ms: pulse ? 32 : 160, restart: pulse, on_timeout: {
+            if (!closing) {
+                if (lab::has_player(id)) load.poll(id);
+                ++pulse;
+            }
+        })
+        if (lab::has_player(id)) {
+            // Keep one loading face under the first decoded frame. In
+            // particular, never flash a second loading message between them.
+            if (!covered) {
+                node {
+                    layout(width: .fill, height: .fill, pad_x: 22)
+                    linear(axis: .vertical, main: .center, cross: .center, gap: 12)
+                    timer(enabled: revealed, delay_ms: lab::duration(art_fade_ms()+16), on_timeout: { covered=true; })
+                    FileTypeIcon(kind: lab::file(id).type.kind, size: std::min(h*.44f,112.f), trigger: pulse && lab::animated() ? 1 : 0, detail: true)
+                    Text(content: !load.source.error.empty() ? load.source.error : lab::is_pdf(id) ? "正在载入 PDF…" :
+                                  lab::is_music(id) ? "正在载入音乐 · 静音播放" : "正在载入视频 · 静音播放",
+                         color: home_muted(daylight), size: 14.f, max_lines: 2, overflow: .ellipsis)
+                }
+            }
+            if (load.done && load.source.error.empty()) {
+                node {
+                    layout(width: .fill, height: .fill)
+                    stack(h: .center, v: .center)
+                    paint(color: home_bg(daylight))
+                    layer(opacity: revealed ? 1.f : 0.f)
+                    transition(opacity: lab_ease(art_fade_ms(),0))
+                    hit_test(policy: revealed && !closing ? .passthrough : .none)
+                    if (lab::is_pdf(id)) {
+                        QuickPdf(source: load.source.pdf, turn: turn, closing: closing, reveal: { revealed=true; })
+                    } else {
+                        QuickPlayer(source: load.source, music: lab::is_music(id), closing: closing, reveal: { revealed=true; })
+                    }
+                }
+            }
+        } else if (lab::production) {
+            // Space is an explicit reveal. Keep the gallery's size limits,
+            // session keys, thumbnail fallback and shared decoded-image cache.
+            for (token in std::array{lab::art_key(id,true,true)}) key(token) {
+                if (!token.empty()) {
+                    LiveArt(id: id, token: token, initial: lab::opening_art(id,true,token), parked: !pulse,
+                            focus: true, retiring: closing, animate: !closing, size: std::min(h*.6f,184.f))
+                } else {
+                    for (thumb in std::array{lab::art_key(id,false,true)}) key(thumb) {
+                        LiveArt(id: id, token: thumb, initial: lab::opening_art(id,false,thumb), parked: !pulse,
+                                thumbnail_only: true, focus: true, retiring: closing, animate: !closing, size: std::min(h*.6f,184.f))
+                    }
+                }
+            }
+        } else {
+            PreviewFace(id: id, allow_art: true, art_token: "", w: w, h: h, expanded: true, retiring: closing)
+        }
+        node {
+            layout(width: .fill, height: .fill)
+            hit_test(policy: .none)
+            timer(enabled: closing && !load.done, on_timeout: { load.cancel(); })
+            border(color: home_rule(daylight), width: 1, radius: 16)
+        }
+    }
+}
+
+// Only the file and its details travel. Keep the sheet, keyboard focus and
+// hit targets stationary, even when the user reverses direction mid-flight.
+@View QuickFile {
+    let directory: String
+    let lifetime: String
+    let id: Int
+    let direction: Int
+    let closing: Bool
+    let turn: Int
+    @State arrived: Bool = !lab::animated()
+    node {
+        layout(width: .fill, height: .fill)
+        linear(axis: .vertical, cross: .stretch, gap: 10)
+        timer(enabled: !arrived, on_timeout: { arrived=true; })
+        transform(translate_y: arrived || std::abs(direction) != 1 ? 0.f : direction*26.f,
+                  translate_x: arrived || std::abs(direction) != 2 ? 0.f : direction*21.f,
+                  scale_x: arrived || !direction ? 1.f : .979f, scale_y: arrived || !direction ? 1.f : .979f)
+        layer(opacity: arrived || !direction ? 1.f : 0.f)
+        transition(default_motion: lab_ease(260,0), opacity: lab_ease(175,0))
+        QuickArtwork(id: id, closing: closing, turn: turn)
+        QuickDetails(directory: directory, lifetime: lifetime, id: id)
+    }
+}
+
+@View QuickPreview {
+    @Context daylight: Bool = false
+    let data: lab::Library
+    let id: Int
+    let width: Float
+    let height: Float
+    let softness: Float
+    let closing: Bool
+    @Event act: (Int,Int) -> Void
+    @Event present: () -> Void
+    @Event close: () -> Void
+    @State turn: Int = 0
+    @State ready: Bool = false
+    RelaySheet(width: std::min(width-32.f,696.f), height: std::min(height-44.f,622.f),
+               softness: softness, ready: ready, closing: closing, blocked: false, pad: 16,
+               surface: daylight ? white_ink() : Color(0.113,0.138,0.226,0.99), outline: Color(0.52,0.58,0.75,0.34),
+               present: { ready=true; present(); }, cancel: { close(); }) {
+        node {
+            layout(width: .fill, height: .fill)
+            linear(axis: .vertical, cross: .stretch, gap: 10)
+            focus(tab_index: -1, request: ready ? data.quick_visit+1 : 0)
+            keyboard(text_input: false, on_key: { (ev) =>
+                using Key = ::saya::Key;
+                if (ev.modifiers != PointerModifiers::None) return false;
+                if (ev.key == Key::Space || ev.key == Key::Escape) {
+                    if (ev.pressed && !ev.repeated && !closing) close();
+                    return true;
+                }
+                const bool vertical = ev.key == Key::Up || ev.key == Key::Down;
+                if (!vertical && ev.key != Key::Left && ev.key != Key::Right) return false;
+                if (!ev.pressed || closing) return true;
+                const int delta = ev.key == Key::Up || ev.key == Key::Left ? -1 : 1;
+                if (!vertical && lab::is_pdf(id)) turn += delta;
+                else {
+                    const int action = vertical ? lab::quick_step : lab::quick_page;
+                    if (data.quick_destination(action,delta) >= 0) {
+                        turn=0;
+                        act(action,delta);
+                    }
+                }
+                return true;
+            })
+            timer(enabled: ready && !closing && !data.can_preview(id), on_timeout: { close(); })
+            node {
+                layout(width: .fill, height: 32, pad_left: 5)
+                linear(axis: .horizontal, gap: 8, cross: .center)
+                SvgGlyph(icon: lab::glyph_eye(daylight), size: 19.f)
+                Text(content: "快速预览", color: home_ink(daylight), weight: 700, size: 16.f)
+                Text(content: std::to_string(data.index(id)+1)+" / "+std::to_string(data.count()), size: 13.f, color: home_muted(daylight))
+                node { layout(grow: 1) }
+                if (!lab::is_pdf(id) && data.page_count() > 1) {
+                    LabAction(focusable: false, icon: lab::glyph_prev(daylight), hint: "上一页清单   ←", small: true, lift: 0,
+                              enabled: !closing && data.quick_destination(lab::quick_page,-1) >= 0,
+                              on_click: { turn=0; act(lab::quick_page,-1); })
+                    Text(content: std::to_string(data.result_page+1)+" / "+std::to_string(data.page_count())+" 页", size: 13.f, color: home_muted(daylight))
+                    LabAction(focusable: false, icon: lab::glyph_next(daylight), hint: "下一页清单   →", small: true, lift: 0,
+                              enabled: !closing && data.quick_destination(lab::quick_page,1) >= 0,
+                              on_click: { turn=0; act(lab::quick_page,1); })
+                }
+                LabAction(focusable: false, icon: lab::glyph_prev_up(daylight), hint: "上一个文件   ↑", small: true, selected: true,
+                          enabled: !closing && data.quick_destination(lab::quick_step,-1) >= 0,
+                          on_click: { turn=0; act(lab::quick_step,-1); })
+                LabAction(focusable: false, icon: lab::glyph_next_down(daylight), hint: "下一个文件   ↓", small: true, selected: true, lift: 2.5f,
+                          enabled: !closing && data.quick_destination(lab::quick_step,1) >= 0,
+                          on_click: { turn=0; act(lab::quick_step,1); })
+                if (width >= 650) { Text(content: "空格收起", size: 12.f, color: home_muted(daylight)) }
+                LabAction(focusable: false, icon: lab::glyph_close(daylight), hint: "关闭   Esc", selected: true, small: true,
+                          enabled: !closing, tilt: 28, lift: 0, on_click: { close(); })
+            }
+            node {
+                layout(width: .fill, grow: 1, min_height: 0)
+                stack(h: .center, v: .center)
+                clip(enabled: true, radius: 0)
+                for (visit in std::array{data.quick_visit}) key(visit) {
+                    QuickFile(directory: data.in_public ? data.heading() : lab::directory_path(data.folder(id)), lifetime: data.lifetime(id), id: id,
+                              direction: data.quick_direction, closing: closing, turn: turn)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,142 @@
+import "std"
+import "controls.jmn"
+import "layouts.jmn"
+import "../../ui/motion_style.jmn"
+import "../../ui/station_style.jmn"
+import cpp "catalog.h"
+
+func has_page_footer(pages: Int, selecting: Bool) -> Bool {
+    return pages > 1 || (selecting && pages > 0);
+}
+
+func compact_page_toggle(width: Float, pages: Int) -> Bool {
+    // Reserve equal space on both sides of the centered pager. Use the
+    // widest possible link on this result set so turning pages stays stable.
+    const auto links=std::min(pages,7);
+    const auto pager=8+2*32+(links+1)*3+links*(pages>=100 ? 42 : 32);
+    return pages>1 && width < pager+2*(96+8);
+}
+
+@View PageSelection {
+    @Context daylight: Bool = false
+    let marked: Bool
+    let compact: Bool
+    @Event toggle: () -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    @State ring: Bool = false
+    Tooltip(text: marked ? "取消本页选择，保留其他页" : "全选本页，保留其他页选择", delay_ms: hover_delay_ms()) {
+        node {
+            layout(width: compact ? 40 : 96, height: 40)
+            stack(h: .center, v: .center)
+            paint(color: over || held ? home_rule(daylight) : home_surface(daylight), radius: 14)
+            border(color: ring ? indigo() : home_rule(daylight), width: ring ? 2 : 1, radius: 14)
+            cursor(style: .hand)
+            focus(on_state: { (f,v) => ring=f && v; })
+            input(on_state: { (h,p) => over=h; held=p; }, on_click: { toggle(); })
+            node {
+                layout(pad_right: compact ? 0 : 6)
+                linear(axis: .horizontal, cross: .center)
+                hit_test(policy: .none)
+                transform(scale_x: held ? .94f : 1.f, scale_y: held ? .94f : 1.f)
+                transition(default_motion: lab_ease(held ? 90 : 160,0))
+                FileSelectionMark(marked: marked)
+                if (!compact) {
+                    Text(content: marked ? "取消本页" : "全选本页", size: 13.f, weight: 600,
+                         color: marked ? home_accent(daylight) : home_ink(daylight), wrap: .none)
+                }
+            }
+        }
+    }
+}
+
+@View PageNumber {
+    @Context daylight: Bool = false
+    let number: Int
+    let current: Bool
+    @Event choose: () -> Void
+    @State over: Bool = false
+    @State held: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(width: number >= 100 ? 42 : 32, height: 32)
+        stack(h: .center, v: .center)
+        paint(color: current ? signal() : over || held ? home_rule(daylight) : plain(), radius: 10)
+        border(color: ring ? indigo() : plain(), width: 2, radius: 10)
+        cursor(style: current ? .arrow : .hand)
+        focus(on_state: { (f,v) => ring=f && v; })
+        input(on_state: { (h,p) => over=h; held=p; }, on_click: { if (!current) choose(); })
+        transform(scale_x: held ? 0.92f : 1.0f, scale_y: held ? 0.92f : 1.0f)
+        transition(default_motion: lab_ease(held ? 90 : 160,0))
+        Text(content: std::to_string(number), size: 13.0f, weight: 600, color: current ? midnight() : over || ring ? home_ink(daylight) : home_muted(daylight), wrap: .none)
+    }
+}
+
+@View FilePager {
+    @Context daylight: Bool = false
+    let page: Int
+    let pages: Int
+    let preview: Bool
+    let closing: Bool
+    let selecting: Bool
+    let marked: Bool
+    let compact: Bool
+    @Event turn: (Int) -> Void
+    @Event toggle: () -> Void
+    node {
+        layout(width: .fill, height: 40)
+        stack(h: .center, v: .center)
+        layer(opacity: preview && !closing ? 0.0f : 1.0f)
+        transition(opacity: closing ? lab_ease(180,110) : lab_ease(90,0))
+        input(enabled: !preview)
+        hit_test(policy: preview ? .none : .passthrough)
+        if (pages>1) {
+            node {
+                layout(height: 40, pad_x: compact ? 3 : 4)
+                linear(axis: .horizontal, gap: compact ? 1 : 3, cross: .center)
+                paint(color: home_surface(daylight), radius: 14)
+                border(color: home_rule(daylight), width: 1, radius: 14)
+                LabAction(icon: lab::glyph_prev(daylight), hint: "上一页", small: true, enabled: page>0, lift: 0,
+                          on_click: { turn(page-1); })
+                for (item in lab::page_links(page,pages)) key(item) {
+                    if (item < 0) {
+                        node {
+                            layout(width: compact ? 16 : 26, height: 32)
+                            stack(h: .center, v: .center)
+                            Text(content: "…", color: home_muted(daylight), size: 13.0f)
+                        }
+                    } else {
+                        PageNumber(number: item+1, current: item==page, choose: { turn(item); })
+                    }
+                }
+                LabAction(icon: lab::glyph_next(daylight), hint: "下一页", small: true, enabled: page+1<pages, lift: 0,
+                          on_click: { turn(page+1); })
+            }
+        }
+        if (selecting) {
+            node {
+                layout(width: .fill, height: 40)
+                stack(h: .end, v: .center)
+                hit_test(policy: .passthrough)
+                PageSelection(marked: marked, compact: compact, toggle: { toggle(); })
+            }
+        }
+    }
+}
+
+// A new scroll host per page resets the offset. Keep the toolbar, filter,
+// focus preview and media sessions outside this keyed subtree.
+@View PageArrival {
+    let animate: Bool
+    @State shown: Bool = !lab::animated()
+    @Content children
+    node {
+        layout(width: .fill, height: .fill)
+        stack(h: .start, v: .center)
+        timer(enabled: !shown, on_timeout: { shown=true; })
+        layer(opacity: shown || !animate ? 1.f : 0.f)
+        transform(translate_y: shown || !animate ? 0.f : 7.f)
+        transition(translate_y: lab_ease(210,0), opacity: lab_ease(160,0))
+        children()
+    }
+}

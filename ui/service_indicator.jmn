@@ -1,0 +1,22 @@
+import "std"
+import "station_style.jmn"
+
+@View ServiceIndicator {
+    let checking: Bool
+    let online: Bool
+    let inverse: Bool = false
+    let detail: String = ""
+    node {
+        linear(axis: .horizontal, cross: .center, gap: 8)
+        node {
+            layout(width: 8, height: 8)
+            paint(radius: 4, color: checking ? Color(0.56,0.60,0.68,1) : online ? Color(0.22,0.75,0.43,1) : Color(0.96,0.34,0.39,1))
+        }
+        Text(content: checking ? "正在检测服务…" : online ? "服务在线" : "服务异常", size: 13.0f,
+             color: inverse ? Color(0.68,0.73,0.86,1) : quiet_ink())
+        if (!checking && !online && !detail.empty()) {
+            Text(content: "· " + detail, size: 12.0f, max_lines: 2,
+                 color: inverse ? Color(0.68,0.73,0.86,1) : quiet_ink())
+        }
+    }
+}

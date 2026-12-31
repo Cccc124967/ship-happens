@@ -1,0 +1,63 @@
+import "std"
+import cpp "virtual_list.h"
+import cpp "<array>"
+
+// Keep the scroll surface stable. Hosts own the data and key only the
+// half-open slice reported here. A fixed header slot scrolls with the rows.
+@View RelayVirtualList {
+    let count: Int
+    let row_height: Float
+    let gap: Float = 0
+    let header_height: Float = 0
+    let height: Length = .auto
+    let grow: Float = 1
+    let show_bars: Bool = true
+    let elastic: Bool = false
+    let overscan: Int = 2
+    let measured: relay::MeasuredRows
+    @Event on_slice: (Int,Int) -> Void
+    @Event on_viewport: (Float,Float) -> Void
+    @Content default children
+    @Content header
+    @State y: Float = 0
+    @State viewport: Float = 0
+    @State first: Int = 0
+    @State end: Int = 0
+    ScrollView(width: .fill, height: height, grow: grow, elastic: elastic, show_bars: show_bars,
+               offset_y: measured.estimate>0 ? measured.y : y, on_metrics: { (m) =>
+        y=m.y;
+        viewport=m.viewport_height;
+        if (measured.estimate>0) on_viewport(m.y,m.viewport_height);
+        const auto next=relay::list_band(count,row_height,gap,header_height,measured.heights,m.y,m.viewport_height,overscan);
+        if (first!=next.first || end!=next.end) {
+            first=next.first;
+            end=next.end;
+            on_slice(first,end);
+        }
+    }) {
+        node {
+            layout(width: .fill, height: relay::list_band(count,row_height,gap,header_height,measured.heights,y,viewport,overscan).extent)
+            linear(axis: .vertical, cross: .stretch)
+            header()
+            // Measurement changes can move both ends without changing the
+            // total height. Only the spacer is keyed, never the row subtree.
+            for (band in std::array{relay::list_band(count,row_height,gap,header_height,measured.heights,y,viewport,overscan)}) key(band.key()) {
+                node {
+                    layout(height: band.top, on_resize: { (w,h) =>
+                        if ((first!=band.first || end!=band.end) &&
+                            band==relay::list_band(count,row_height,gap,header_height,measured.heights,y,viewport,overscan)) {
+                            first=band.first;
+                            end=band.end;
+                            on_slice(first,end);
+                        }
+                    })
+                }
+            }
+            node {
+                layout(width: .fill)
+                linear(axis: .vertical, gap: gap, cross: .stretch)
+                children()
+            }
+        }
+    }
+}
