@@ -147,32 +147,42 @@ import cpp "movie_host.h"
     }
 }
 
-// Zoom within the final preview bounds, independent of virtualized rows.
-@View PreviewCover {
+// The P2P source is the preview centre. Mount at the thumbnail anchor,
+// fly home to the full-size frame, then reverse to the current row on close.
+@View FlyingCover {
     let data: lab::Library
     let photo: Float
+    let dock: P2PAnchor
     let w: Float
     let h: Float
+    let small: Bool
     let expanded: Bool
     node {
-        layout(width: .fill, height: .fill)
-        stack(h: .center, v: .center)
+        layout(width: 0, height: 0)
         hit_test(policy: .none)
-        transform(scale_x: expanded ? 1.f : .90f, scale_y: expanded ? 1.f : .90f, pivot_x: .5f, pivot_y: .5f)
-        clip(enabled: true, radius: 17.f*(1.f-photo))
-        layer(opacity: expanded ? 1.0f : 0.0f)
-        transition(scale_x: browse_motion(), scale_y: browse_motion(), opacity: expanded ? lab_ease(190,0) : lab_ease(140,0))
-        for (prior in std::array{data.previous}) key(prior) {
-            if (prior >= 0) {
-                OutgoingFace(id: prior, allow_art: !lab::is_directory(prior) && lab::automatic_art(prior,data.prefs), w: w, h: h,
-                             art_token: lab::is_directory(prior) ? "" : lab::art_key(prior,true,lab::automatic_art(prior,data.prefs)))
+        node {
+            layout(width: w, height: h)
+            stack(h: .center, v: .center)
+            p2p(active: !expanded, from_x: 0, from_y: 0, target: dock, to_x: 0, to_y: 0, motion: browse_motion())
+            transform(translate_x: -w*0.5f, translate_y: -h*0.5f, pivot_x: 0.5f, pivot_y: 0.5f,
+                      scale_x: expanded ? 1.0f : (data.page == lab::cover_view ? std::min(w*0.30f,292.0f) : data.page == lab::icon_view ? 86.0f : small ? 40.0f : 48.0f)/w,
+                      scale_y: expanded ? 1.0f : (data.page == lab::cover_view ? std::min(w*0.17f,168.0f) : data.page == lab::icon_view ? 86.0f : small ? 40.0f : 48.0f)/h)
+            clip(enabled: true, radius: expanded ? 17.f*(1.f-photo) : 56.f)
+            layer(opacity: expanded ? 1.0f : 0.0f)
+            transition(scale_x: browse_motion(), scale_y: browse_motion(), corner_radius: photo>0 ? lab_ease(0,0) : browse_motion(),
+                       opacity: expanded ? lab_ease(60,0) : lab_ease(100,270))
+            for (prior in std::array{data.previous}) key(prior) {
+                if (prior >= 0) {
+                    OutgoingFace(id: prior, allow_art: !lab::is_directory(prior) && lab::automatic_art(prior,data.prefs), w: w, h: h,
+                                 art_token: lab::is_directory(prior) ? "" : lab::art_key(prior,true,lab::automatic_art(prior,data.prefs)))
+                }
             }
-        }
-        for (id in std::array{data.selected}) key(id) {
-            PageTurn(id: id, w: w, h: h, once: data.revealed, allow_art: !lab::is_directory(id) && lab::automatic_art(id,data.prefs),
-                     art_token: lab::is_directory(id) ? "" : lab::art_key(id,true,lab::automatic_art(id,data.prefs) ||
-                                          (data.revealed && lab::can_reveal(id))),
-                     direction: data.direction, first: data.previous < 0, expanded: expanded)
+            for (id in std::array{data.selected}) key(id) {
+                PageTurn(id: id, w: w, h: h, once: data.revealed, allow_art: !lab::is_directory(id) && lab::automatic_art(id,data.prefs),
+                         art_token: lab::is_directory(id) ? "" : lab::art_key(id,true,lab::automatic_art(id,data.prefs) ||
+                                              (data.revealed && lab::can_reveal(id))),
+                         direction: data.direction, first: data.previous < 0, expanded: expanded)
+            }
         }
     }
 }
@@ -228,11 +238,13 @@ import cpp "movie_host.h"
 @View FocusPreview {
     @Context daylight: Bool = false
     let data: lab::Library
+    let dock: P2PAnchor
     let box: lab::MovieBox
     let photo: Float
     let inset: Float
     let w: Float
     let h: Float
+    let small: Bool
     @Event act: (Int,Int) -> Void
     // Request focus after mount, including when transitions are disabled.
     @State ready: Bool = false
@@ -298,7 +310,7 @@ import cpp "movie_host.h"
                 else if (lab::has_player(data.selected)) act(lab::open_action(data.selected),data.selected);
                 else act(lab::next,1);
             })
-            PreviewCover(data: data, w: box.width, h: box.height, photo: photo, expanded: ready && !data.closing)
+            FlyingCover(data: data, dock: dock, w: box.width, h: box.height, photo: photo, small: small, expanded: ready && !data.closing)
             if (lab::is_directory(data.selected) || lab::has_player(data.selected)) {
                 node {
                     layout(width: .fill, height: .fill, pad_bottom: lab::is_directory(data.selected) ?

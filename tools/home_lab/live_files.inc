@@ -8,6 +8,7 @@ struct File {
     bool published_now = false;
     int directory = 0; // Nonzero only for a folder row. 'folder' remains the parent.
     station::FileType type;
+    saya::jmn::P2PAnchor anchor;
 };
 // JMN events carry 32-bit Int, while server share IDs are 64-bit. Keep a
 // stable, non-recycled key across refreshes, independent of the row order.
@@ -67,6 +68,10 @@ inline constexpr int music_illustration=-2, movie_illustration=-3;
 inline constexpr bool local_music=false;
 inline const File& file(int id) { return remote.items[id>0 && id<int(remote.items.size()) ? id : 0]; }
 inline bool is_directory(int id) { return file(id).directory!=0; }
+struct Thumbs {
+    saya::jmn::P2PAnchor at(int id) const { return file(id).anchor; }
+    bool operator==(const Thumbs&) const = default;
+};
 inline std::string area_title(int area) {
     if (area<0) return orgcat::title(area);
     static constexpr const char* names[]={"全部文件","我的收藏","即将到期","根目录","","","取件链接","我的公开","共享剪切板"};

@@ -29,5 +29,5 @@ pwsh -File build.ps1 -ServerUrl 'https://files.example.org' -FFmpeg -FFmpegRoot 
 ## 与 v1.0.1 发行版的差异
 
 - 这里是普通版的独立源码快照。服务地址可在构建时指定，登录框不预填账号。
-- 构建只使用随仓库提供的 [JMN Public SDK 0.6.3](third_party/README.md)。该版公开接口不含 P2P 锚点头文件。登录转场使用位置变换，文件预览在原位缩放淡入。程序目录和文件名编码转换使用 Windows API。
+- 构建使用随仓库提供的 [JMN Public SDK 0.6.3 修订包](third_party/README.md)。登录、退出及文件预览沿用发行版的点到点动画。程序目录和文件名编码转换使用 Windows API。
 - 由于这些适配和构建选项差异，自编译的 EXE 与发布包不保证逐字节相同。

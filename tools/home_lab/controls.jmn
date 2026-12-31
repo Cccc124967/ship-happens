@@ -6,7 +6,7 @@ import cpp "catalog.h"
 
 func plain() -> Color { return Color(0,0,0,0); }
 func shade(light: Bool) -> Color { return light ? Color(0.07,0.10,0.24,0.07) : Color(1,1,1,0.08); }
-// Scale the preview transition and its completion timer together. SVG gestures
+// Scale the P2P flight and its completion timer together. SVG gestures
 // retain their 480 ms duration in both animated modes.
 func lab_seconds(ms: Int) -> Float { return lab::duration(ms)/1000.0f; }
 func lab_ease(ms: Int, delay: Int) -> TweenSpec {

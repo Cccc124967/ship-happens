@@ -55,7 +55,7 @@ func sheet_unmount_delay() -> Int {
         layout(width: .fill, height: .fill)
         stack(h: .center, v: .center)
         timer(enabled: !ready && !closing, on_timeout: { if (!closing) present(); })
-        // Sample the whole scene (including the parcel), never the panel itself.
+        // Sample the whole scene (including P2P art), never the panel itself.
         node {
             layout(width: .fill, height: .fill)
             hit_test(policy: .none)

@@ -208,6 +208,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
     let span: Float
     let days: Int
     let id: Int
+    let dock: P2PAnchor
     let saved: Bool
     let selecting: Bool
     let marked: Bool
@@ -302,6 +303,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
                 layout(width: compact ? 48 : 60, height: compact ? 40 : 48)
                 stack(h: .center, v: .center)
                 FileRowIcon(id: id, size: compact ? 40.f : 48.f, trigger: gesture, down: down)
+                node { layout(width: 0, height: 0) p2p_anchor(ref: dock) }
             }
             node {
                 layout(grow: 1, min_width: 0, height: .fill, max_width: file_name_limit(span,compact,selecting), pad_right: rail ? 12 : 0)
@@ -358,6 +360,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
     @Context daylight: Bool = false
     @Event file_menu: (Int,Float,Float) -> Void
     let data: lab::Library
+    let thumbs: lab::Thumbs
     let compact: Bool
     let tight: Bool
     let rail: Bool
@@ -413,7 +416,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
         FileScroll(row: data.anchor_row(), pitch: pitch, revision: data.nav_request,
                    viewport: { (v) => band=v; }) {
             // The scroll extent is stable when rows are mounted and retired.
-            // The spacer moves the slice without changing its keys.
+            // The spacer moves the slice without changing its keys or anchors.
             node {
                 layout(width: .fill, height: data.page_length()*pitch)
                 linear(axis: .vertical, cross: .stretch)
@@ -421,7 +424,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
                 for (id in data.ids) key(id) slice(data.page_offset(band.first),data.page_offset(band.end)) {
                     FilePosition(index: data.local_index(id), first_row: band.first, sort_start: sort_start, pitch: pitch,
                                  context_at: { (x,y) => file_menu(id,x,y); }) {
-                        FileRow(id: id, span: span, days: data.remaining[id], saved: data.is_saved(id),
+                        FileRow(id: id, span: span, days: data.remaining[id], dock: thumbs.at(id), saved: data.is_saved(id),
                                 selecting: data.multi_select && !data.preview, marked: !data.preview && data.marked(id),
                                 drag_count: data.preview ? 1 : data.drag_count(id),
                                 drag_has_folder: data.preview ? lab::is_directory(id) : data.drag_has_folder(id),
@@ -442,6 +445,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
     @Event context_at: (Float,Float) -> Void
     @State drag_out: station::home_drag::Gesture
     @State press: lab::SelectionPress
+    let dock: P2PAnchor
     let id: Int
     let saved: Bool
     let selecting: Bool
@@ -515,6 +519,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
             } else {
                 FileTypeIcon(kind: lab::file(id).type.kind, size: size, trigger: gesture)
             }
+            node { layout(width: 0, height: 0) p2p_anchor(ref: dock) }
         }
         node {
             layout(width: .fill, height: large ? 56 : 46, pad_left: 7, pad_right: 2, pad_top: large ? 5 : 0)
@@ -556,6 +561,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
 
 @View GalleryLayout {
     @Event file_menu: (Int,Float,Float) -> Void
+    let thumbs: lab::Thumbs
     let data: lab::Library
     // Rewrapping into a different row count must not replay the entrance.
     let ready: Bool
@@ -590,7 +596,7 @@ func file_name_limit(span: Float, compact: Bool, selecting: Bool) -> Float {
                                         art_token: lab::is_directory(id) ? "" : lab::art_key(id,false,lab::production && large && ready &&
                                             band.shows_art(data.local_index(id),cols) && lab::automatic_art(id,data.prefs)),
                                         parked: data.preview,
-                                        meta: data.meta(id),
+                                        meta: data.meta(id), dock: thumbs.at(id),
                                         saved: data.is_saved(id), delay: lab_seconds(std::min(data.local_index(id),9)*18),
                                         act: { (a,i) => act(a,i); })
                         }

@@ -2,14 +2,14 @@
 
 ## JMN Public SDK 0.6.3
 
-随项目提供 [Windows x64 Release 公开预览包](jmn-sdk-0.6.3-public-windows-x86_64-release.tar.gz)。本次经授权分发该 Public 包，原始 TAR 未修改，外层使用 gzip 压缩。包内保留试制时的说明和第三方声明。具体使用和再分发条款请向 SDK 提供方确认。
+随项目提供经授权分发的 [Windows x64 Release 公开预览修订包](jmn-sdk-0.6.3-public-windows-x86_64-release.tar.gz)。本次仅补入点到点动画所需的公开头文件 `include/include/ui_p2p.h` 和对应清单记录。原有 141 个文件保持不变，生成代码 ABI 仍为 26。包内保留试制时的说明和第三方声明。具体使用和再分发条款请向 SDK 提供方确认。
 
 | 校验对象 | SHA-256 |
 | --- | --- |
-| 仓库中的 `.tar.gz` | `bd30efd7ddb8d948f45fcc10eb65cc85cbdd8ca68bec48095501824378983558` |
-| 解压后的原始 `.tar` | `4a185db54cb284f87c569e380ee2c26f533329edb7a8966fa35e91ddd0ceb418` |
+| 仓库中的 `.tar.gz` | `b2f6f4a396d5fb012f6b3d9fdcaec09612de580f77fab005c30509ea0f262eb2` |
+| 解压后的修订包 `.tar` | `581641c651e57d769ee702acef7ef2412bf5f24174db8933aecb69041127564f` |
 
-CMake 校验归档、清单和清单中全部 141 个文件，再从构建目录加载 SDK。标准库和接口文档位于解包后的 `share/jmnc/jmn/`，第三方声明见 `share/jmn/licenses/` 和 `share/jmnc/licenses/`。
+CMake 校验归档、清单和清单中全部 142 个文件，再从构建目录加载 SDK。解包目录按归档摘要区分，已有项目重新运行构建命令即可。标准库和接口文档位于解包后的 `share/jmnc/jmn/`，第三方声明见 `share/jmn/licenses/` 和 `share/jmnc/licenses/`。
 
 ## JSON
 

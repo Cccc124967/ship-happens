@@ -123,6 +123,7 @@ func parcel_scale(docked: Bool, width: Float, dock_scale: Float) -> Float {
 }
 
 @View RelayFlight {
+    let dock: P2PAnchor
     let dock_scale: Float
     let flight_motion: MotionSpec
     let backdrop_motion: MotionSpec
@@ -134,19 +135,18 @@ func parcel_scale(docked: Bool, width: Float, dock_scale: Float) -> Float {
     @Event on_check_service: () -> Void
     @State compact_slot: Bool = false
     @State running: Bool = false
-    @State scene_height: Float = 0.f
 
-    // Keep the artwork in window coordinates. Only the login orbit depends
-    // on the panel layout, so resizing at home never moves the parcel.
+    // The panel and its compact caption slot share a stationary centre for the artwork.
     node {
-        layout(width: .fill, height: .fill, on_resize: { (w,h) => scene_height=h; compact_slot=compact_login(w); })
-        stack(h: .start, v: .start)
-        hit_test(policy: docked || flying || paused || !check_enabled ? .none : .passthrough)
+        layout(width: compact_login(width) ? .fill : login_panel_width(width),
+               height: compact_login(width) ? 61 : .fill,
+               pad_left: compact_login(width) ? brand_inset(width < 695) + 140.0f : 0, pad_bottom: compact_login(width) ? 0 : 20,
+               on_resize: { (w, h) => compact_slot = compact_login(width); })
+        stack(h: compact_login(width) ? .start : .center, v: .center)
         timer(enabled: !running, on_timeout: { running = true; })
         if (!compact_login(width)) {
             node {
-                layout(width: login_panel_width(width), height: .fill, pad_bottom: 20)
-                stack(h: .center, v: .center)
+                layout(width: 330, height: 306)
                 layer(opacity: docked ? 0.0f : 1.0f)
                 transition(opacity: backdrop_motion)
                 hit_test(policy: .none)
@@ -154,20 +154,14 @@ func parcel_scale(docked: Bool, width: Float, dock_scale: Float) -> Float {
             }
         }
         node {
-            // Home centre = (32 + 100/2, 144/2). At login the centred
-            // panel has a 20-DIP bottom inset, or a compact caption slot.
-            layout(width: 330, height: 306)
-            transform(translate_x: (docked ? 82.f : compact_login(width) ? brand_inset(width < 695)+190.f :
-                                     login_panel_width(width)*.5f)-165.f,
-                      translate_y: (docked ? 72.f : compact_login(width) ? 30.5f :
-                                     (scene_height>0 ? scene_height : window.height())*.5f-10.f)-153.f)
-            transition(default_motion: flying ? flight_motion : MotionSpec{TweenSpec::linear(0)})
+            layout(width: 0, height: 0)
             node {
-                layout(width: .fill, height: .fill)
-                // The bob settles on the same curve as the flight, even if
-                // the user signs in while the parcel is still rising.
-                transform(translate_y: docked || compact_login(width) ? 0.0f :
-                              running && !paused && !flying ? -5.0f : 4.0f, pivot_x: 0.5f, pivot_y: 0.5f,
+                layout(width: 330, height: 306)
+                p2p(active: docked, from_x: 0, from_y: 0, target: dock, to_x: 0, to_y: 0, motion: flight_motion)
+                // Keep bobbing outside the scale. Its offset must settle with the same
+                // progress as P2P, so even a departure mid-bob follows a straight line.
+                transform(translate_x: -165, translate_y: -153.0f + (docked || compact_login(width) ? 0.0f :
+                              running && !paused && !flying ? -5.0f : 4.0f), pivot_x: 0.5f, pivot_y: 0.5f,
                           scale_x: parcel_scale(docked, width, dock_scale), scale_y: parcel_scale(docked, width, dock_scale))
                 // A breakpoint change needs only a short size adjustment, even in mid-flight.
                 transition(default_motion: compact_slot == compact_login(width) ? flight_motion : MotionSpec{TweenSpec::ease_out(0.18)},

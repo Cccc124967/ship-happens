@@ -18,7 +18,7 @@
 #include "lab_covers.h"
 #endif
 #include "music_source.h"
-#include <include/ui_image_source.h>
+#include <include/ui_p2p.h>
 #include <lunasvg.h>
 #include <algorithm>
 #include <array>
@@ -588,8 +588,8 @@ inline std::string local_date(long long value) {
 
 #include "public_catalog.inc"
 
-// Slot IDs stay stable across refreshes, so a retiring preview still has a
-// valid record even after the corresponding row has moved.
+// Slot IDs never change during a login. A refresh can move a row without
+// changing its P2P anchor, and a retiring preview still has a valid record.
 inline void install_files(Library& s,const std::vector<fs_api::FileEntry>& entries) {
     const auto now=std::time(nullptr);
     for (const auto& [key,slot]:remote.slots) s.present[slot]=false;

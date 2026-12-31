@@ -12,6 +12,7 @@ import "window_chrome.jmn"
     let home: Bool
     let flying: Bool
     let width: Float
+    @Context home_name: P2PAnchor = P2PAnchor{}
     @State dark_caption: Bool = false
     node {
         layout(width: .fill, height: 61)
@@ -23,7 +24,7 @@ import "window_chrome.jmn"
             linear(axis: .horizontal, cross: .stretch)
             hit_test(policy: home || flying ? .none : .passthrough)
             CaptionDragArea(inset: brand_inset(width < 695)) {
-                Row(gap: 8, cross: .center) {
+                Row(gap: 8) {
                     node {
                         layer(opacity: home ? 0.0f : 1.0f)
                         transform(scale_x: home ? 0.55f : 1.0f, scale_y: home ? 0.55f : 1.0f)
@@ -33,11 +34,11 @@ import "window_chrome.jmn"
                     node {
                         stack(h: .start, v: .start)
                         node {
+                            p2p(active: home, from_x: 0, from_y: 0, target: home_name, to_x: 0, to_y: 0,
+                                motion: home_motion())
                             hit_test(policy: .none)
-                            // Start just after the 31-DIP mark and 8-DIP gap. The home
-                            // tabs are centred at y=38, versus 30.5 in the login row.
-                            transform(translate_x: home ? 145.f-brand_inset(width < 695)-39.f : 0.f,
-                                      translate_y: home ? 7.5f+name_offset : 0.f, pivot_x: 0, pivot_y: 0.5f,
+                            // Fit the wordmark to the home tabs without resizing the login row.
+                            transform(translate_y: home ? name_offset : 0.f, pivot_x: 0, pivot_y: 0.5f,
                                       scale_x: home ? name_scale : 1.f, scale_y: home ? name_scale : 1.f)
                             // In a narrow window the parcel crosses the wordmark.
                             layer(opacity: compact_login(width) && flying && home != dark_caption ? 0.0f : 1.0f)
@@ -73,16 +74,21 @@ import "window_chrome.jmn"
     let service_detail: String = ""
     let paused: Bool = false
     let overlay_controls: Bool = false
+    let preview: Bool = false
+    @Event on_return: () -> Void
     @Event on_check_service: () -> Void
     @Event on_settled: () -> Void
     @Content default content
     @Content login
+    @State home_parcel: P2PAnchor
+    @State home_name: P2PAnchor
     node {
         layout(width: .fill, height: .fill)
         stack(h: .start, v: .start)
         timer(enabled: flying, delay_ms: home_transition_ms(), on_timeout: { on_settled(); })
         HomeFrame(online: online, checking: checking, service_detail: service_detail,
-                  home: home, flying: flying, compact: compact_login(width), expansion: expansion) {
+                  home: home, flying: flying, compact: compact_login(width),
+                  preview: preview, expansion: expansion, on_return: { on_return(); }) {
             node {
                 layout(width: .fill, height: .fill)
                 stack(h: .start, v: .start)
@@ -113,8 +119,8 @@ import "window_chrome.jmn"
             hit_test(policy: expansion > 0 ? .none : .passthrough)
             RelayCaption(home: home, flying: flying, width: width, overlay_controls: overlay_controls,
                          name_scale: name_scale, name_offset: name_offset)
-            RelayFlight(docked: home, dock_scale: 0.50f, flight_motion: home_motion(),
-                        width: width, check_enabled: !checking,
+            RelayFlight(docked: home, dock: home_parcel, dock_scale: 0.50f, flight_motion: home_motion(),
+                        width: width, check_enabled: !preview && !checking,
                         backdrop_motion: TweenSpec::ease_in_out(home_seconds(0.46f), home ? 0.0f : home_seconds(0.54f)),
                         paused: paused || (home && !flying), flying: flying,
                         on_check_service: { on_check_service(); })

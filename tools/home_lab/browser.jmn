@@ -217,6 +217,7 @@ func movie_bounds(w: Float, h: Float, page: Int, progress: Float) -> lab::MovieB
     @State ready: Bool = !lab::animated()
     @State fold: Float = 0.0f
     @State backdrop: Float = 1.0f
+    @State thumbs: lab::Thumbs
     @State menu: lab::MenuTarget
     @State sort_start: Bool = false
     node {
@@ -270,7 +271,7 @@ func movie_bounds(w: Float, h: Float, page: Int, progress: Float) -> lab::MovieB
                         PageArrival(animate: ready && !data.preview && !sort_start) {
                             if (data.page == lab::list_view) {
                                 ListLayout(data: data, sort_start: sort_start,
-                                           compact: width < 742, tight: height < 395,
+                                           thumbs: thumbs, compact: width < 742, tight: height < 395,
                                            file_menu: { (id,x,y) => menu = lab::MenuTarget{id,x,y,menu.visit+1,data.is_saved(id)}; },
                                            rail: data.preview && !data.closing, span: width-(width < 742 ? 26 : 44),
                                            width: rail > 0 ? width+(rail-width)*fold : width,
@@ -280,7 +281,7 @@ func movie_bounds(w: Float, h: Float, page: Int, progress: Float) -> lab::MovieB
                                            })
                             } else {
                                 GalleryLayout(data: data, sort_start: sort_start,
-                                              ready: ready, large: data.page == lab::cover_view,
+                                              thumbs: thumbs, ready: ready, large: data.page == lab::cover_view,
                                               file_menu: { (id,x,y) => menu = lab::MenuTarget{id,x,y,menu.visit+1,data.is_saved(id)}; },
                                               cols: lab::columns(width,data.page == lab::cover_view),
                                               height: tile_height(height-(has_page_footer(data.page_count(),data.multi_select) ? 54.f : 0.f),data.page == lab::cover_view),
@@ -300,9 +301,9 @@ func movie_bounds(w: Float, h: Float, page: Int, progress: Float) -> lab::MovieB
         }
         for (visible in std::array{data.preview}) key(visible) {
             if (visible) {
-                FocusPreview(data: data, inset: rail > 0 ? rail+16 : 0,
+                FocusPreview(data: data, dock: thumbs.at(data.selected), inset: rail > 0 ? rail+16 : 0,
                              photo: photo, box: lab::movie_box(full+2.f*edge,height+224.f,edge,rail,photo),
-                             w: full-(rail > 0 ? rail+16 : 0), h: height-60,
+                             w: full-(rail > 0 ? rail+16 : 0), h: height-60, small: width < 742,
                              act: { (a,i) => act(a,i); })
             }
         }
