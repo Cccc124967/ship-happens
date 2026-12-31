@@ -1,0 +1,25 @@
+# Copy config.example.toml to config.toml and adjust origins before starting:
+# the container binds 0.0.0.0:8080 internally while the host publishes loopback only.
+services:
+  transit:
+    build: .
+    image: transit:local
+    container_name: transit
+    restart: unless-stopped
+    user: "65532:65532"
+    ports:
+      # Only the local reverse proxy should reach the service.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ${TRANSIT_DATA_DIR:-./data}:/data
+      - ${TRANSIT_BACKUP_DIR:-./backup}:/backup
+      - ./config.toml:/etc/transit/config.toml:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Needed only for `docker exec -u 0 transit transitctl ...` to connect to the
+    # 0600 root-only control socket while the server process runs as uid 65532.
+    cap_add:
+      - DAC_OVERRIDE
+    stop_grace_period: 15s

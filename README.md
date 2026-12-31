@@ -4,7 +4,7 @@ Windows x64 文件中转站客户端。支持拖入上传、拖出下载、文�
 
 **[下载普通版源码](https://github.com/Cccc124967/ship-happens/archive/refs/heads/main.zip)**
 
-本仓库用于备份普通版客户端源码。请检出 `main` 分支，旧的 `v1.0.1` 标签早于首次源码提交。需要自行部署兼容的文件服务。
+本仓库包含普通版客户端源码（仓库根目录）与配套自托管服务端源码（[`server/`](server/README.md)）。请检出 `main` 分支，旧的 `v1.0.1` 标签早于首次源码提交。
 
 ## 构建普通版
 
@@ -27,6 +27,20 @@ pwsh -File build.ps1 -FFmpeg -FFmpegRoot 'C:/sdk/ffmpeg'
 ```
 
 自编译版默认关闭发行包更新源。可用 `-UpdateRepository Cccc124967/ship-happens` 启用官方更新检查。安装官方更新会替换本地自编译的程序。客户端仅包含验签公钥。
+
+## 服务端部署（`server/`）
+
+[`server/`](server/README.md) 为单二进制 Go + SQLite（WAL）自托管后端，内嵌网页端，提供分片续传、私有/公开区（含匿名发布）、取件分享、预览隔离域、音视频缩略图与媒体元信息、跨平台魔数安全嗅探、定时销毁剪切板及管理员治理接口（Schema v13）。
+
+```bash
+cd server
+cp config.example.toml config.toml
+# 修改 config.toml 中的 public_origin / preview_origin
+mkdir -p data backup && sudo chown -R 65532:65532 data backup
+docker compose up -d --build
+```
+
+详细配置、反向代理要求与首个邀请码/管理员签发见 [服务端部署说明](server/README.md) 和 [HTTP API 文档](server/API.md)。
 
 ## 与 v1.0.1 发行版的差异
 

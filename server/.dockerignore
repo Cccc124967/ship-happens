@@ -1,0 +1,11 @@
+.git
+.gitignore
+.vscode
+data
+backup
+config.toml
+.env
+*.db
+*.db-wal
+*.db-shm
+*.log

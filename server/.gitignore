@@ -1,0 +1,22 @@
+# Go build & test artifacts
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Runtime data & local deployment config (never commit)
+/data/
+/backup/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+config.toml
+.env
+
+# Editors & OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

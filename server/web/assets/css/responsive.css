@@ -1,0 +1,53 @@
+/* responsive.css - breakpoints (760 / 520 / 359) */
+@media(max-width:760px){
+  .top-in{padding:10px 14px;gap:8px}
+  .brand span,.top .user{display:none}
+  .nav a{padding:5px 9px}
+  main{padding:16px 14px 80px}
+  .bento,.bento.trio{grid-template-columns:minmax(0,1fr)}
+  .up-main{min-height:190px}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .list .row{flex-wrap:wrap}
+  .list .row>.acts{width:100%;padding-left:52px}
+  .settings-grid,.account-grid{grid-template-columns:minmax(0,1fr)}
+  .account-grid .span2{grid-column:auto}
+  .set-row{align-items:flex-start;flex-wrap:wrap}
+  .set-row .seg{max-width:100%;flex-wrap:wrap}
+  .settings-foot{justify-content:stretch}
+  .settings-foot .btn{width:100%}
+  .mask.sheet{padding:0}
+}
+@media(min-width:760px){
+  .mask.sheet{place-items:center;padding:16px}
+  .save-dialog{border-radius:var(--r);border-bottom:1px solid var(--line);padding-bottom:18px}
+}
+@media(max-width:520px){            /* 卡片放不下四个按钮：保留预览，分享收进 ⋯ */
+  .pop{min-width:140px}
+  .top .acts .link{display:none}    /* 退出入口保留在账号管理页 */
+}
+@media(max-width:359px){            /* 低于 360 的兜底：单列，保证不横向溢出 */
+  .grid{grid-template-columns:minmax(0,1fr)}
+  .top-in,.top .acts{gap:6px}
+  .nav a{padding:5px 7px;font-size:13px}
+  .up-main{padding:20px 12px}
+  .seg button{padding:4px 7px}
+}
+
+/* PWA 独立运行（添加到主屏幕后全屏）：避开刘海/灵动岛与底部横条 */
+@supports (padding:max(0px)){
+  .top-in{padding-top:max(12px,env(safe-area-inset-top))}
+  main{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+  .center{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  .corner{top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right))}
+  .mask{padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
+  .mask.sheet{padding-bottom:0}
+  .save-dialog{padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+  #toast{bottom:calc(28px + env(safe-area-inset-bottom))}
+}
+/* 横屏（iPad / 手机横放）再避开左右缺口 */
+@media (orientation:landscape){
+  @supports (padding:max(0px)){
+    .top-in{padding-left:max(28px,env(safe-area-inset-left));padding-right:max(28px,env(safe-area-inset-right))}
+    main{padding-left:max(28px,env(safe-area-inset-left));padding-right:max(28px,env(safe-area-inset-right))}
+  }
+}

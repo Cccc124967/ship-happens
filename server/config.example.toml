@@ -1,0 +1,61 @@
+# Replace both origins and use the actual trusted reverse-proxy CIDRs.
+public_origin  = "https://transit.example.com"
+preview_origin = "https://view.example.com"
+bind           = "0.0.0.0:8080"
+data_dir       = "/data"
+backup_dir     = "/backup"
+ctl_socket     = "/run/transit/ctl.sock"   # 仅本机 root 可用的管理套接字
+trusted_proxies = ["172.18.0.0/16"]
+cookie_secure   = true
+
+[retention]
+default = "720h"        # 30 天
+max     = "720h"
+
+[quota]
+default_bytes  = 32212254720   # 30GiB
+min_free_disk  = "5GiB"
+
+[auth]
+session_ttl      = "168h"     # 7 天
+password_min_len = 12
+
+[codes]
+invite_ttl = "168h"           # 7 天
+reset_ttl  = "24h"
+
+[transfer]
+max_file_size        = "8GiB"
+upload_concurrency   = 2       # 按账号
+download_concurrency = 3       # 按账号
+idle_upload_timeout  = "24h"
+
+[rate]
+control_per_10s     = 50
+login_fail_per_15m  = 5
+pickup_fail_per_15m = 5
+scan_per_min        = 20
+
+[ban]
+steps       = ["1m", "10m", "168h"]
+decay       = "24h"
+ipv6_prefix = 64
+lan_exempt  = true
+
+[share]
+max_expiry        = "720h"
+pickup_code_len   = 32
+pickup_fail_lock  = 10
+pickup_lock_for   = "1h"
+
+[preview]
+url_ttl       = "5m"
+video_url_ttl = "2h"
+
+[backup]
+enabled  = true
+interval = "24h"
+keep     = 7
+
+[log]
+transfers_retention = "2160h"   # 90 天
