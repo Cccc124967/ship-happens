@@ -15,6 +15,7 @@ import "../../ui/motion_style.jmn"
 import "../../ui/svg_icon.jmn"
 import "../../ui/station_style.jmn"
 import cpp "catalog.h"
+import cpp "relay_update.h"
 
 func remote_panel_title(panel: Int) -> String {
     switch (panel) {
@@ -186,6 +187,38 @@ func upload_place(area: Int, tag: Int) -> String {
     }
 }
 
+// Keep the local offer outside both server inbox rows and transfer rows.
+// Its key never competes with a server ID and remains reachable on either tab.
+@View UpdateNoticeRow {
+    @Context daylight: Bool = false
+    let update: relay_update::Notice
+    @State over: Bool = false
+    @State ring: Bool = false
+    node {
+        layout(width: .fill, height: 48, pad_x: 12)
+        linear(axis: .horizontal, cross: .center, gap: 9)
+        paint(color: over || ring ? home_selection(daylight) : home_bg(daylight), radius: 12)
+        border(color: ring ? home_accent(daylight) : plain(), width: 2, radius: 12)
+        transition(background_color: lab_ease(140,0))
+        cursor(style: .hand)
+        focus(on_state: { (f,v) => ring=f && v; })
+        input(on_state: { (h,p) => over=h; }, on_click: { relay_update::open_notice(update); })
+        RelayMark(size: 20.f, ink: home_accent(daylight))
+        node {
+            layout(grow: 1, min_width: 0)
+            linear(axis: .horizontal, gap: 7, cross: .center)
+            hit_test(policy: .none)
+            Text(content: "发现新版本 "+update.version, weight: 600, size: 14.f, color: home_ink(daylight),
+                 max_lines: 1, wrap: .none, overflow: .ellipsis)
+            if (update.unread) {
+                node { layout(width: 7, height: 7) paint(color: home_accent(daylight), radius: 4) }
+            }
+        }
+        Text(content: "查看更新", weight: 600, size: 13.f, color: home_accent(daylight), wrap: .none)
+        SvgGlyph(icon: lab::glyph_next(daylight), size: 15.f)
+    }
+}
+
 @View NoticeCenter {
     @Context daylight: Bool = false
     let data: lab::Library
@@ -206,12 +239,16 @@ func upload_place(area: Int, tag: Int) -> String {
             sizes.replace(*inbox,*data.notices_list());
             inbox=data.notices_list();
         })
+        if (!data.update_notice.version.empty()) {
+            UpdateNoticeRow(update: data.update_notice)
+        }
         for (tasks in std::array{!messages && (data.transfer_count || data.transfer_errors)}) key(tasks) {
             if (tasks) {
                 TransferRows(rows: data.transfer_rows, count: data.transfer_count+data.transfer_errors,
                              bits: data.prefs.speed_bits, act: { (a,i) => act(a,i); },
                              position: transfer_scroll, moved: { (y,v) => transfer_scroll.observe(y,v); },
-                             height: std::min(window.height()-178.f, std::min(306.f,(data.transfer_count+data.transfer_errors)*78.f-6.f)))
+                             height: std::min(window.height()-(data.update_notice.version.empty() ? 178.f : 240.f),
+                                              std::min(306.f,(data.transfer_count+data.transfer_errors)*78.f-6.f)))
                 node {
                     layout(width: .fill, height: 32)
                     linear(axis: .horizontal, cross: .center, gap: 6)
@@ -229,7 +266,7 @@ func upload_place(area: Int, tag: Int) -> String {
                 }
             } else {
                 if (data.notices_list()->empty()) {
-                    Text(content: data.syncing ? "正在读取通知…" : "暂无通知", size: 14.0f, color: home_muted(daylight))
+                    Text(content: data.syncing ? "正在读取通知…" : "暂无站内消息", size: 14.0f, color: home_muted(daylight))
                 } else {
                     RelayVirtualList(height: std::min(h-157.f,220.f), grow: 0, count: int(inbox->size()), row_height: sizes.estimate, gap: sizes.gap,
                                      measured: sizes, on_viewport: { (y,h) => sizes.observe(y,h); },
@@ -240,14 +277,39 @@ func upload_place(area: Int, tag: Int) -> String {
                                     sizes.measure_row(*inbox,notice.id,first,last,w,h);
                                 })
                                 linear(axis: .vertical, cross: .stretch)
-                                Text(content: notice.message, color: notice.read_at ? home_muted(daylight) : home_ink(daylight), size: 14.0f)
+                                if (relay_update::is_reminder(notice.message) && !data.update_notice.version.empty()) {
+                                    Text(content: "管理员提醒你查看上方的普通版更新。", size: 14.f,
+                                         color: notice.read_at ? home_muted(daylight) : home_ink(daylight))
+                                } else if (relay_update::is_reminder(notice.message)) {
+                                    node {
+                                        layout(width: .fill, min_height: 40)
+                                        linear(axis: .horizontal, cross: .center, gap: 6)
+                                        node {
+                                            layout(grow: 1, min_width: 0)
+                                            linear(axis: .vertical, cross: .stretch, gap: 3)
+                                            Text(content: "普通版更新提醒", weight: 600, size: 14.f,
+                                                 color: notice.read_at ? home_muted(daylight) : home_ink(daylight))
+                                            Text(content: data.update_notice.status, color: home_muted(daylight), size: 13.f, wrap: .word)
+                                        }
+                                        LabAction(icon: lab::glyph_reset(daylight), small: true, lift: 0, tilt: -30,
+                                                  title: "检查更新",
+                                                  enabled: !data.update_notice.busy, on_click: { relay_update::activate(); })
+                                    }
+                                } else {
+                                    Text(content: notice.message, color: notice.read_at ? home_muted(daylight) : home_ink(daylight), size: 14.0f)
+                                }
                             }
                         }
                     }
                 }
                 Row(gap: 8) {
                     LabAction(icon: lab::glyph_time(true), title: "临期文件", bright: true, on_click: { act(lab::go,lab::expiring); })
-                    LabAction(icon: lab::glyph_check(daylight), title: "全部已读", enabled: data.unread && !data.syncing, on_click: { act(lab::read_all,0); })
+                    LabAction(icon: lab::glyph_check(daylight), title: "全部已读",
+                              enabled: (data.unread || data.update_notice.unread) && !(data.unread && data.syncing),
+                              on_click: {
+                                  relay_update::mark_read(data.update_notice);
+                                  if (data.unread) act(lab::read_all,0);
+                              })
                 }
             }
         }

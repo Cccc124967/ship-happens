@@ -1,4 +1,7 @@
 #include "home_drop.h"
+#if RELAY_PRODUCTION
+#include "image_exchange.h"
+#endif
 #include "organizer_scan.h"
 
 #include <windows.h>
@@ -53,6 +56,9 @@ class Target final : public wrl::RuntimeClass<wrl::RuntimeClassFlags<wrl::Classi
     tag_drop::Target tag;
 
     bool available() const {
+#if RELAY_PRODUCTION
+        if (image_exchange::is_own_drag()) return false;
+#endif
         // Explorer usually keeps keyboard focus for the entire drag. OLE
         // already hit-tests the visible target underneath the pointer.
         return owner && IsWindowVisible(owner) && !IsIconic(owner) && IsWindowEnabled(owner);

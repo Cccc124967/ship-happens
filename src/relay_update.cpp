@@ -2,6 +2,8 @@
 #include "update_manifest.h"
 #include "update_signature.h"
 #include "update_install.h"
+#include "app_data_dir.h"
+#include "fs_api.h"
 #include "http_client.h"
 #include "transfer_io.h"
 #include <algorithm>
@@ -11,6 +13,7 @@
 #include <future>
 #include <utility>
 #include <windows.h>
+#include <bcrypt.h>
 #include <objbase.h>
 
 namespace relay_update {
@@ -90,25 +93,75 @@ Result install(const Release& release,std::uint64_t login,std::stop_token cancel
     return {prepare_install(file.path,release.sha256,release.version)};
 }
 
+// Only a version string is persisted. Never cache a release, a download URL
+// or server credentials in a notification. The directory is edition-specific.
+struct ReadMark {
+    std::string account, version;
+    fs::path path;
+    void bind(const std::string& user) try {
+        account=user;
+        version.clear();
+        path.clear();
+        if (user.empty()) return;
+        auto key=fs_api::base_url();
+        if (key.empty()) return;
+        key+='\0';
+        key+=user;
+        unsigned char digest[32]{};
+        if (key.size()>ULONG_MAX || BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,
+            reinterpret_cast<PUCHAR>(key.data()),ULONG(key.size()),digest,sizeof(digest))<0) return;
+        std::wstring name;
+        for (const auto b:digest) {
+            constexpr auto hex=L"0123456789abcdef";
+            name+=hex[b>>4]; name+=hex[b&15];
+        }
+        const auto size=GetEnvironmentVariableW(L"LOCALAPPDATA",nullptr,0);
+        if (!size) return;
+        std::wstring root(size,L'\0');
+        const auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",root.data(),size);
+        if (!n || n>=size) return;
+        root.resize(n);
+        if (!fs::path(root).is_absolute()) return;
+        path=fs::path(root)/station::app_data_dir/L"updates"/(name+L".seen");
+        std::error_code ec;
+        if (fs::file_size(path,ec)>17 || ec) return;
+        std::ifstream in(path,std::ios::binary);
+        std::string text;
+        if (std::getline(in,text) && parse_version(text)) version=std::move(text);
+    } catch (...) { path.clear(); }
+    void read(const std::string& offered) try {
+        if (offered.empty() || version==offered) return;
+        version=offered;
+        if (path.empty()) return;
+        fs::create_directories(path.parent_path());
+        auto tmp=path;
+        tmp+=L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+        std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
+        out<<version;
+        out.close();
+        if (!out || !MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING)) fs::remove(tmp);
+    } catch (...) { /* Read-only profiles keep the in-memory mark. */ }
+};
+
 enum class Stage { idle, checking, offer, installing, prepared };
 struct Controller {
     Stage stage=Stage::idle;
     std::string status=online ? "尚未检查" : "尚未配置更新仓库";
     Release release;
     std::uint64_t login=session();
-    bool auto_check=false, announce=false, requested=false, shown=false;
+    ReadMark seen;
+    std::uint64_t revision=0;
+    bool requested=false, shown=false;
     Clock::time_point next=Clock::now()+5s;
     std::stop_source cancel;
     std::atomic<float> progress{0};
     std::future<Result> job;
 
-    void start(bool automatic) {
+    void start() {
         if (job.valid() || stage!=Stage::idle) return;
-        if (!online || !session()) return;
-        login=session();
-        auto_check=automatic;
+        if (!online || !login || login!=session()) return;
         next=Clock::now()+24h;
-        announce=requested=shown=false;
+        requested=shown=false;
         stage=Stage::checking;
         status="正在检查更新…";
         try {
@@ -119,10 +172,9 @@ struct Controller {
         status=std::move(message);
         stage=Stage::idle;
         release={};
-        announce=requested=shown=false;
+        requested=shown=false;
     }
-    void poll(bool enabled) {
-        if (!enabled) announce=false;
+    void poll(bool enabled,const std::string& account) {
         if (session()!=login) {
             if (job.valid()) {
                 cancel.request_stop();
@@ -132,16 +184,23 @@ struct Controller {
             cancel_install();
             cancel=std::stop_source{};
             login=session();
+            seen={};
             next=Clock::now()+5s;
             failed("尚未检查");
             return;
+        }
+        if (!login) return;
+        if (account!=seen.account) {
+            seen.bind(account);
+            ++revision;
+            requested=shown=false;
         }
         if (!job.valid()) {
             if (online && enabled && login && Clock::now()>=next) {
                 // Recheck a deferred offer on the next day, never while the
                 // user is reading or confirming a particular version.
                 if (stage==Stage::offer && !shown && !requested) failed("尚未检查");
-                if (stage==Stage::idle) start(true);
+                if (stage==Stage::idle) start();
             }
             return;
         }
@@ -153,7 +212,7 @@ struct Controller {
                 status=std::move(result.message);
                 release=std::move(*result.release);
                 stage=Stage::offer;
-                announce=enabled && auto_check;
+                ++revision;
             } else if (cancel.stop_requested()) {
                 cancel_install();
                 cancel=std::stop_source{};
@@ -190,14 +249,35 @@ View view(int) {
     return result;
 }
 void activate() {
+    if (state.login!=session() || state.shown) return;
     if (state.stage==Stage::offer) state.requested=true;
-    else state.start(false);
+    else state.start();
 }
-void tick(bool automatic) { state.poll(automatic); }
-bool prompt(bool idle) {
-    if (state.stage!=Stage::offer || state.login!=session() || !(state.requested || (state.announce && idle))) return false;
-    state.announce=state.requested=false;
+Notice notice() {
+    if (!state.login || state.login!=session() || state.seen.account.empty()) return {};
+    Notice result;
+    result.status=state.status;
+    result.busy=state.stage!=Stage::idle && state.stage!=Stage::offer;
+    if (state.stage==Stage::offer) {
+        result.version=state.release.version;
+        result.revision=state.revision;
+        result.unread=state.seen.version!=result.version;
+    }
+    return result;
+}
+void open_notice(const Notice& displayed) {
+    if (displayed.revision && displayed.revision==notice().revision) activate();
+}
+void mark_read(const Notice& displayed) {
+    if (displayed.unread && displayed==notice()) state.seen.read(displayed.version);
+}
+void tick(bool automatic,const std::string& account) { state.poll(automatic,account); }
+bool prompt(bool can_prompt) {
+    // Never revive a click after its originating sheet has been dismissed.
+    if (!std::exchange(state.requested,false) || !can_prompt || state.stage!=Stage::offer ||
+        state.shown || state.login!=session()) return false;
     state.shown=true;
+    state.seen.read(state.release.version);
     return true;
 }
 bool accept() {
@@ -211,7 +291,7 @@ bool accept() {
     } catch (...) { state.failed("无法启动更新"); return false; }
 }
 void defer() {
-    state.announce=state.requested=state.shown=false;
+    state.requested=state.shown=false;
 }
 void stop() {
     if (state.stage==Stage::installing) {

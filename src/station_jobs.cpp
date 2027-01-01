@@ -114,6 +114,7 @@ Job restore() {
         auto session = fs_api::restore_session();
         Reply reply;
         reply.service_online = session.service_online;
+        reply.failed = session.expired;
         reply.user = std::move(session.user);
         return reply;
     });
@@ -128,10 +129,22 @@ Job sign_in(std::string account, std::string password) {
     });
 }
 
+Job sign_in(login_memory::Form form) {
+    return start([form=std::move(form)]() mutable {
+        Reply reply;
+        auto error=fs_api::login(form,reply.message);
+        form.clear_password();
+        if (!error.empty()) return failure(std::move(error));
+        reply.user=fs_api::current_user();
+        return reply;
+    });
+}
+
 Job submit_account(fs_api::AccountAction action, std::string account, std::string code, std::string password) {
     return start([action, account = std::move(account), code = std::move(code), password = std::move(password)] {
-        auto error = fs_api::submit_account(action, account, code, password);
-        return error.empty() ? Reply{} : failure(std::move(error));
+        Reply reply;
+        auto error = fs_api::submit_account(action, account, code, password, &reply.message);
+        return error.empty() ? std::move(reply) : failure(std::move(error));
     });
 }
 

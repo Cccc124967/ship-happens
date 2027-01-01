@@ -84,7 +84,7 @@ enum AccountSheet { closed, signup, recovery, server }
                                      autofocus: true, enabled: !submitting && !closing,
                                      on_change: { (v) => address = v; error.clear(); },
                                      on_submit: { if (!submitting && !closing && !saved) submitting = true; })
-                        Text(content: "保存后会清空密码并检测连接。切换服务器还会清空账号。",
+                        Text(content: "保存后会检测连接。切换服务器时，只回填该服务器记住的账号和密码。",
                              size: 13.0f, color: quiet_ink(), wrap: .word)
                     } else if (done) {
                         Text(content: signup ? "现在可以使用新账号登录了。" : "现在可以使用新密码登录了。", color: quiet_ink())
@@ -130,10 +130,11 @@ enum AccountSheet { closed, signup, recovery, server }
                         ++tick;
                     }
                 } else if (job.ready()) {
-                    error = job.result().message;
+                    const auto reply = job.result();
+                    error = reply.message;
                     job = station::Job{};
                     submitting = false;
-                    if (error.empty()) {
+                    if (!reply.failed) {
                         done = true;
                         code.clear(); secret.clear(); confirmation.clear();
                     }

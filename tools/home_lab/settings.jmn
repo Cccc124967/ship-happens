@@ -245,7 +245,7 @@ import cpp "relay_update.h"
     @Context daylight: Bool = false
     @State cleared: Int = -1
     LabAction(icon: lab::glyph_trash(daylight), title: cleared<0 ? "清空缓存" : cleared ? "缓存已清空" : "暂无缓存",
-              hint: "清理缩略图、图片预览和视频首帧，保留所有传输任务", small: true, tilt: -12,
+              hint: "清理预览与临时图片，保留传输任务和外部仍在使用的图片", small: true, tilt: -12,
               on_click: { cleared=lab::clear_preview_cache(); })
 }
 
@@ -351,7 +351,8 @@ import cpp "relay_update.h"
                           if (!active || !lab::production || update.busy || update.action.empty()) return;
                           // Never run a newly available action under the preceding label.
                           const auto latest=relay_update::view(revision);
-                          if (!latest.busy && latest.action==update.action && !(unsaved && (latest.available || !latest.automatic)))
+                          if (!latest.busy && latest.action==update.action && latest.version==update.version &&
+                              !(unsaved && (latest.available || !latest.automatic)))
                               relay_update::activate();
                           ++revision;
                           update=relay_update::view(revision);

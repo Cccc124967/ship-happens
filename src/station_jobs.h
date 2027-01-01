@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fs_api.h"
+#include "login_memory.h"
 #include "music_source.h"
 #include "pdf_source.h"
 #include "transfer_io.h"
@@ -71,6 +72,7 @@ Job discard_transfer(std::shared_ptr<fs_api::UploadResume> resume);
 
 Job restore();
 Job sign_in(std::string account, std::string password);
+Job sign_in(login_memory::Form form);
 Job submit_account(fs_api::AccountAction action, std::string account, std::string code, std::string password);
 Job test_connection();
 Job list_files();

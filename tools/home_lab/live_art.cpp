@@ -1,4 +1,6 @@
 #include "live_art.h"
+#include "image_cache.h"
+#include "home_drag.h"
 
 #include <windows.h>
 #include <wincodec.h>
@@ -119,7 +121,8 @@ bool thumbnail_available(const File& item) {
 int clear_preview_cache() {
     // Workers hold only weak destinations. Retiring the generation also
     // invalidates the cache keys of any visible tiles on their next update.
-    const int n=int(gallery.recent.size());
+    if (gallery.active) station::home_drag::reset_images();
+    const int n=int(gallery.recent.size())+(gallery.active ? station::image_cache::clear() : 0);
     gallery.recent.clear();
     ++gallery.generation;
     return n;

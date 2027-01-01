@@ -1,5 +1,9 @@
 #include "home_drag.h"
 #include "drag_cursor.h"
+#if RELAY_PRODUCTION
+#include "image_cache.h"
+#include "fs_api.h"
+#endif
 #include <future>
 #include <shellscalingapi.h>
 #include <windows.h>
@@ -230,6 +234,38 @@ fs::path resolve(const Drop& drop) {
 void CALLBACK feedback_tick(HWND,UINT,UINT_PTR,DWORD);
 #endif
 
+#if RELAY_PRODUCTION
+// A single UI thread owns both copy and drag. Win32 delivers button-up
+// before JMN can dispatch it. Never turn a late HTTP response into a drop.
+struct ImageAction {
+    HWND clipboard_owner{};
+    DWORD clipboard_sequence{};
+    bool dragging=false, rejected=false;
+    ImageNotice notice;
+    void cancel_drag(bool early=false) {
+        if (!std::exchange(dragging,false)) return;
+        image_cache::cancel();
+        notice=early ? ImageNotice{"原图尚未就绪，请重新拖动并按住鼠标",true} : ImageNotice{};
+    }
+};
+thread_local ImageAction images;
+
+bool button_down() {
+    return (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON)&0x8000)!=0;
+}
+
+bool external_window(HWND hit) {
+    DWORD process=0;
+    const auto root=GetAncestor(hit,GA_ROOT);
+    if (!root || !GetWindowThreadProcessId(root,&process) || process==GetCurrentProcessId()) return false;
+    // Keep the whole Explorer frame, including its toolbar, on the existing
+    // Shell path. Crossing the title bar must not turn a download into OLE.
+    return !named(root,L"CabinetWClass") && !named(root,L"ExploreWClass") &&
+           !named(root,L"Shell_TrayWnd") && !named(root,L"Shell_SecondaryTrayWnd") &&
+           !named(root,L"WorkerW") && root!=GetShellWindow();
+}
+#endif
+
 // Native cursors keep the file attached to the exact pointer hotspot even
 // outside the application, without creating a window that intercepts drops.
 struct Feedback {
@@ -276,6 +312,10 @@ struct Feedback {
         apply();
     }
     void stop() {
+#if RELAY_PRODUCTION
+        images.cancel_drag();
+        images.rejected=false;
+#endif
         if (!owner) return;
 #if !RELAY_HOME_DRAG_TEST
         KillTimer(owner,timer());
@@ -328,6 +368,9 @@ struct Feedback {
             // A label changes metadata in place. Keep the green download
             // badge exclusive to a confirmed Explorer/Desktop destination.
             cursor=LoadCursor(nullptr,tag_allowed ? IDC_HAND : IDC_NO);
+#if RELAY_PRODUCTION
+            if (images.dragging) cursor=LoadCursor(nullptr,IDC_APPSTARTING);
+#endif
         } else {
             const auto monitor=MonitorFromPoint(drop.point,MONITOR_DEFAULTTONEAREST);
             if (!current.surface.view || monitor!=MonitorFromPoint(current.point,MONITOR_DEFAULTTONEAREST)) {
@@ -347,7 +390,36 @@ thread_local Feedback feedback;
 void CALLBACK feedback_tick(HWND hwnd,UINT,UINT_PTR id,DWORD) {
     if (feedback.owner!=hwnd || feedback.timer()!=id) return;
     if (GetCapture()!=hwnd) feedback.stop();
-    else feedback.refresh();
+    else {
+        feedback.refresh();
+#if RELAY_PRODUCTION
+        if (!images.dragging) return;
+        POINT pt{};
+        if (!button_down() || (GetAsyncKeyState(VK_ESCAPE)&0x8000) ||
+            !GetCursorPos(&pt) || !external_window(WindowFromPoint(pt))) {
+            images.cancel_drag();
+            return;
+        }
+        std::string error;
+        auto ready=image_cache::poll(error);
+        if (!ready && error.empty()) return;
+        images.dragging=false;
+        if (!ready) {
+            images.rejected=true;
+            images.notice={std::move(error),true};
+            feedback.show(false);
+            return;
+        }
+        // Hand off outside the JMN pointer callback. OLE pumps messages
+        // and owns capture until the recipient accepts or the user cancels.
+        ++generation;
+        feedback.stop();
+        images.notice={};
+        ReleaseCapture();
+        if (button_down() && image_exchange::drag(ready)==image_exchange::Outcome::failed)
+            images.notice={"拖出图片失败，请尝试右键复制图片",true};
+#endif
+    }
 }
 #endif
 
@@ -362,6 +434,9 @@ LRESULT CALLBACK watch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, D
     if (cancel) ++generation;
     // Normal button-up releases Win32 capture before JMN delivers Up. Clear
     // the image now, but leave the pending input sequence intact for Up.
+#if RELAY_PRODUCTION
+    if (feedback.owner==hwnd && msg==WM_LBUTTONUP) images.cancel_drag(true);
+#endif
     if (feedback.owner==hwnd && (cancel || msg==WM_CAPTURECHANGED || msg==WM_LBUTTONUP))
         feedback.stop();
     if (msg==WM_NCDESTROY) RemoveWindowSubclass(hwnd,watch,id);
@@ -373,9 +448,44 @@ LRESULT CALLBACK watch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, D
 void bind_escape(saya::Window& window) {
     if (!feedback.keys.is_valid()) feedback.keys=window.subscribe(&feedback,&Feedback::key);
 }
+
+void reset_images() {
+    images={};
+    image_cache::reset();
+}
+
+void copy_image(const jmn::dsl_runtime::WindowRef& ref,const fs_api::FileEntry& source) {
+    auto* window=native_window(ref);
+    if (!window || !window->native_window() || images.dragging) return;
+    images.clipboard_owner=static_cast<HWND>(window->native_window());
+    images.clipboard_sequence=GetClipboardSequenceNumber();
+    images.notice={"正在准备原图…"};
+    image_cache::request(source);
+}
+
+ImageNotice image_notice() {
+    if (images.clipboard_owner) {
+        std::string error;
+        auto ready=image_cache::poll(error);
+        if (ready || !error.empty()) {
+            auto owner=std::exchange(images.clipboard_owner,nullptr);
+            if (!ready) images.notice={std::move(error),true};
+            else if (!image_exchange::can_copy(ready))
+                images.notice={"图片过大或系统缺少解码器，可直接拖出原文件",true};
+            else if (!IsWindow(owner) || GetClipboardSequenceNumber()!=images.clipboard_sequence)
+                images.notice={"剪贴板已变更，请重新复制图片",true};
+            else if (image_exchange::copy(owner,ready)) {
+                image_cache::copied();
+                images.notice={"图片已复制，可按 Ctrl + V 粘贴"};
+            } else images.notice={"无法写入剪贴板，请重试",true};
+        }
+    }
+    return std::exchange(images.notice,{});
+}
 #endif
 
-bool Gesture::step(void* owner, float scale, Phase phase, float x, float y, FileKind kind, int count, bool directory) {
+bool Gesture::step(void* owner, float scale, Phase phase, float x, float y, FileKind kind, int count, bool directory,
+                   const fs_api::FileEntry* source) {
     const auto hwnd = static_cast<HWND>(owner);
     if (phase == Phase::press) {
         feedback.stop();
@@ -433,6 +543,17 @@ bool Gesture::step(void* owner, float scale, Phase phase, float x, float y, File
         tag = tag_drop::sidebar.at(hwnd,x,y,rect.right/scale,rect.bottom/scale);
     }
     if (phase == Phase::move) {
+#if RELAY_PRODUCTION
+        if (source && count==1 && !directory && !target.view && external_window(hit) &&
+            !images.rejected && button_down()) {
+            if (!images.dragging) {
+                images.clipboard_owner=nullptr;
+                images.dragging=true;
+                images.notice={"正在准备原图，请按住鼠标…"};
+                image_cache::request(*source);
+            }
+        } else images.cancel_drag();
+#endif
         feedback.move(hwnd,{pt,target},kind,count,directory,tag.id != -1);
     }
     if (tag.sidebar()) {

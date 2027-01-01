@@ -1,5 +1,6 @@
 #pragma once
 #include "relay_update.h"
+#include "update_reminder.h"
 
 #include "catalog.h"
 #include "reader.h"
@@ -8,6 +9,7 @@
 #include "feedback.h"
 #include "desktop_tray.h"
 #include "home_drag.h"
+#include "image_cache.h"
 #include "tag_drop.h"
 #include "tag_session.h"
 #include "home_cleanup.h"
@@ -20,6 +22,7 @@
 
 namespace lab {
 inline void reset_catalog() {
+    station::home_drag::reset_images();
     orgcat::end_session();
     remote=RemoteCatalog{};
     usage=0;
@@ -45,8 +48,9 @@ inline void apply_reply(Library& s,const station::Reply& reply) {
         s.unread=q.unread_notices>0;
     }
     if (reply.notices) {
-        if (*remote.inbox!=*reply.notices)
-            remote.inbox=std::make_shared<const std::vector<fs_api::Notice>>(*reply.notices);
+        const auto& visible=*reply.notices;
+        if (*remote.inbox!=visible)
+            remote.inbox=std::make_shared<const std::vector<fs_api::Notice>>(visible);
         s.unread=std::any_of(remote.inbox->begin(),remote.inbox->end(),[](const auto& n){return !n.read_at;});
     }
     const bool shares_changed=reply.shares.has_value() || reply.revoked_share_id!=0;
@@ -64,7 +68,8 @@ inline void apply_reply(Library& s,const station::Reply& reply) {
 
 struct HomeJobs {
     std::shared_ptr<CleanupWork> cleanup=std::make_shared<CleanupWork>();
-    station::Job operation, public_request;
+    station::Job operation, public_request, inbox_refresh;
+    bool ignore_refresh=false;
     std::vector<station::Job> reads;
     station::TransferHandle transfers = std::make_shared<station::TransferQueue>();
     ::jmn::dsl_runtime::WindowRef owner;
@@ -86,7 +91,7 @@ struct HomeJobs {
     station::organizer::Scan scan;
     station::organizer::UploadPlan plan;
     std::vector<fs_api::Folder> pending_folders;
-    bool active() const { return public_request.active() || operation.active() || !reads.empty() || music_picker || refresh_due || cleanup->busy() || scan.active(); }
+    bool active() const { return inbox_refresh.active() || public_request.active() || operation.active() || !reads.empty() || music_picker || refresh_due || cleanup->busy() || scan.active(); }
     bool blocked() const { return operation.active() || picker.active() || music_picker || cleanup->busy(); }
 
     void configure(const Preferences& prefs) {
@@ -291,10 +296,17 @@ struct HomeJobs {
         s.public_failed=false;
         public_request=station::list_public_files();
     }
+    void refresh_inbox() {
+        if (!active() && !blocked()) {
+            ignore_refresh=false;
+            inbox_refresh=station::list_notices();
+        }
+    }
     void reload(Library& s) {
         if (s.in_public) { if (!blocked()) load_public(s); return; }
         if (blocked() || !reads.empty() || refresh_due || scan.active()) return;
         s.folders_pending=s.loading=s.syncing=true;
+        ignore_refresh=true;
         reads={station::list_files(),station::quota(),station::list_folders(),station::list_shares(),station::list_notices()};
     }
     Library begin(const std::string& login,const ::jmn::dsl_runtime::WindowRef& window) {
@@ -358,6 +370,11 @@ struct HomeJobs {
               enable ? "正在公开发布…" : "正在收回公开…");
     }
     void handle(Library& s,int a,int i,int stage) {
+        if (a==copy_image) {
+            if (!blocked() && s.on_page(i) && s.drag_count(i)==1)
+                if (const auto* source=image_source(i)) station::home_drag::copy_image(owner,*source);
+            return;
+        }
         if (a==publish || a==publish_anonymously || a==publish_named || a==withdraw_public) {
             change_publication(s,a,i);
             return;
@@ -496,7 +513,10 @@ struct HomeJobs {
         }
         if (a==read_all || a==revoke || a==retain || a==create_link || a==erase) {
             if (blocked() || s.syncing) return;
-            if (a==read_all) start(s,station::read_notice(),a,0,"正在标记已读…");
+            if (a==read_all) {
+                ignore_refresh=true;
+                start(s,station::read_notice(),a,0,"正在标记已读…");
+            }
             else if (a==revoke) {
                 if (const auto id=s.revoke_id(i))
                     start(s,station::revoke_share(id),a,s.target,"正在撤销链接…");
@@ -511,6 +531,12 @@ struct HomeJobs {
         s=change(std::move(s),a,i);
     }
     station::Reply poll(Library& s) {
+        if (inbox_refresh.ready()) {
+            const auto result=inbox_refresh.result();
+            inbox_refresh={};
+            if (!ignore_refresh && result.notices && *remote.inbox!=*result.notices)
+                apply_reply(s,result);
+        }
         if (public_request.ready()) {
             auto result=public_request.result();
             public_request={};

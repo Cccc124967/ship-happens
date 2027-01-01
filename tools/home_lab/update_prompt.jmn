@@ -5,10 +5,11 @@ import "../../ui/modal_sheet.jmn"
 import "../../ui/station_style.jmn"
 import cpp "relay_update.h"
 
-// Keep the polling clock separate from the file browser. A request may be
-// made from Settings, while an unsolicited offer waits for an idle window.
+// Only changes to the lightweight notification invalidate the workspace.
+// An automatic check never requests a modal or downloads a package.
 @View WindowPrompts {
     let options: relay_update::PromptOptions
+    @Event notice_changed: (relay_update::Notice) -> Void
     @Event zoom: (Bool) -> Void
     @Event finish: (Int,Bool) -> Void
     @State updating: Bool = false
@@ -19,13 +20,19 @@ import cpp "relay_update.h"
         hit_test(policy: .passthrough)
         timer(enabled: true, delay_ms: 500, restart: revision, on_timeout: {
             ++revision;
-            relay_update::tick(options.automatic);
-            if (!updating && !options.close_prompt && options.availability && relay_update::prompt(options.availability==2)) updating=true;
+            relay_update::tick(options.automatic,options.account);
+            if (!updating && relay_update::prompt(options.can_prompt && !options.close_prompt)) updating=true;
+            const auto snapshot=relay_update::notice();
+            if (snapshot!=options.displayed) notice_changed(snapshot);
         })
-        if (updating) {
-            UpdatePrompt(transfers: options.transfers, softness: options.softness,
-                         zoom: { (v) => zoom(v); }, finish: { updating=false; },
-                         restart: { window.request_close(); })
+        // A deferred prompt must release its closing flag, timer and focus
+        // scope. Reopening from the same notification starts a fresh sheet.
+        for (visible in std::array{updating}) key(visible) {
+            if (visible) {
+                UpdatePrompt(transfers: options.transfers, softness: options.softness,
+                             zoom: { (v) => zoom(v); }, finish: { updating=false; },
+                             restart: { window.request_close(); })
+            }
         }
         for (prompt in std::array{options.close_prompt}) key(prompt) {
             if (prompt==1 || prompt==2 || prompt==4) {

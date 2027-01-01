@@ -8,9 +8,14 @@
 #include <kit/saya_window/saya_window.h>
 #endif
 
+namespace fs_api { struct FileEntry; }
 namespace station::home_drag {
 #if RELAY_PRODUCTION
 void bind_escape(saya::Window& window);
+void copy_image(const jmn::dsl_runtime::WindowRef& window, const fs_api::FileEntry& file);
+struct ImageNotice { std::string message; bool error=false; };
+ImageNotice image_notice();
+void reset_images();
 #endif
 
 // Dispatches drag_download for sidebar feedback or a Shell release.
@@ -20,12 +25,12 @@ struct Gesture {
     enum class Phase { press, move, release, cancel };
     // A mixed selection containing a directory is a folder drag, too.
     bool step(void* owner, float scale, Phase phase, float x, float y, FileKind kind = FileKind::Other,
-              int count = 1, bool directory = false);
+              int count = 1, bool directory = false, const fs_api::FileEntry* source = nullptr);
     bool click_allowed() const;
 
 #if RELAY_PRODUCTION
     bool update(const jmn::dsl_runtime::WindowRef& ref, const auto& event, FileKind kind,
-                int count = 1, bool directory = false) {
+                int count = 1, bool directory = false, const fs_api::FileEntry* source = nullptr) {
         using Pointer = decltype(event.phase);
         using Button = decltype(event.button);
         Phase phase;
@@ -39,11 +44,11 @@ struct Gesture {
         if (!native) { pressed = false; return false; }
         if (phase == Phase::press) bind_escape(*native);
         return step(native->native_window(), native->dpi_scale(), phase, event.position.x, event.position.y,
-                    kind, count, directory);
+                    kind, count, directory, source);
     }
     bool click() const { return click_allowed(); }
 #else
-    bool update(const auto&, const auto&, FileKind, int = 1, bool = false) { return false; }
+    bool update(const auto&, const auto&, FileKind, int = 1, bool = false, const void* = nullptr) { return false; }
     bool click() const { return true; }
 #endif
 private:

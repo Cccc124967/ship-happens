@@ -18,6 +18,7 @@
 #include <vector>
 
 namespace music { struct Source; }
+namespace station::login_memory { struct Form; }
 namespace http { struct Transfer; }
 namespace relaypdf { struct Source; }
 namespace station { struct VideoSource; }
@@ -69,10 +70,12 @@ struct PingResult {
 PingResult ping();
 
 // 登录。成功返回空串，失败返回中文原因。
-std::string login(const std::string& username, const std::string& password);
+std::string login(const std::string& username, const std::string& password,
+                  const std::string& expected_server = {});
+std::string login(const station::login_memory::Form& form, std::string& warning);
 enum class AccountAction { Register, ResetPassword };
 std::string submit_account(AccountAction action, const std::string& username,
-                           const std::string& code, const std::string& password);
+                           const std::string& code, const std::string& password, std::string* warning = nullptr);
 std::string logout();
 bool logged_in();
 std::string current_user();
@@ -80,6 +83,7 @@ std::string current_user();
 struct RestoredSession {
     std::string user;
     std::optional<bool> service_online;  // 没有缓存凭据时尚未探测。
+    bool expired=false;
 };
 RestoredSession restore_session();
 
@@ -165,6 +169,12 @@ std::string set_retention(const FileEntry& file, bool persistent);
 std::string set_public(const FileEntry& file, bool publish, bool anonymous = false);
 std::string thumbnail(const FileEntry& file, std::vector<unsigned char>& bytes);
 std::string preview_image(const FileEntry& file, std::vector<unsigned char>& bytes);
+// Original image exchange. Capture at the user's gesture, before dispatching
+// a worker. A busy catalog returns nullopt so the UI can poll again.
+std::uint64_t image_session() noexcept;
+std::optional<bool> listed_image(const FileEntry& file, std::uint64_t session);
+std::string download_image(const FileEntry& file, std::uint64_t session,
+                           const std::filesystem::path& path, std::stop_token cancel);
 std::string preview_pdf(const FileEntry& file, relaypdf::Source& source, std::stop_token cancel = {});
 std::string prepare_video(const FileEntry& file, station::VideoSource& source, std::stop_token cancel = {});
 // Quick playback needs the audio itself only, without companion lyric lookup.

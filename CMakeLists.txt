@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(FileStationDesktop VERSION 1.0.2 LANGUAGES C CXX RC)
+project(FileStationDesktop VERSION 1.0.3 LANGUAGES C CXX RC)
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Use the Visual Studio x64 toolchain for Windows.")
 endif()
@@ -190,6 +190,7 @@ relay_enable_ffmpeg(FileStationDesktop)
 
 target_sources(FileStationDesktop PRIVATE
     src/fs_api.cpp
+    src/login_memory.cpp
     src/http_client.cpp
     src/station_jobs.cpp
     src/transfer_store.cpp
@@ -197,6 +198,8 @@ target_sources(FileStationDesktop PRIVATE
     src/home_drop.cpp
     src/organizer_scan.cpp
     src/home_drag.cpp
+    src/image_cache.cpp
+    src/image_exchange.cpp
     src/drag_cursor.cpp
     src/desktop_tray.cpp
 )

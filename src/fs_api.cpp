@@ -1,5 +1,6 @@
 #include "app_data_dir.h"
 #include "fs_api.h"
+#include "login_memory.h"
 #include "file_cleanup.h"
 
 #include <algorithm>
@@ -56,7 +57,7 @@ std::vector<FileEntry> g_files;
 std::unordered_map<std::string, FileEntry> g_public_files;
 std::string g_next_cursor;
 bool g_logged_in = false;
-std::uint64_t g_session_generation = 0;
+std::atomic<std::uint64_t> g_session_generation = 0;
 
 std::string row_label(const FileEntry& file) {
     return file.name + "  ·  " + file.size_text;
@@ -126,28 +127,11 @@ http::Response call_locked(const std::string& method, const std::string& path, c
     return g_http.request(method, path, body, extra, download, nullptr, http::Client::Redirects::Reject);
 }
 
-std::filesystem::path session_file_path() {
+// Earlier versions persisted a bearer even when the user never opted in.
+// Retire that cache without reading it or migrating it into login memory.
+void discard_legacy_session() {
     const auto dir = station::server_config::directory();
-    if (dir.empty()) return {};
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    return dir / "session.json";
-}
-
-// 调用方须已持有 g_mu。
-void save_session_locked() {
-    try {
-        json j{{"base", g_base}, {"token", g_token}, {"user", g_user}};
-        std::ofstream out(session_file_path(), std::ios::binary | std::ios::trunc);
-        out << j.dump(2);
-    } catch (const std::exception&) {
-        // 会话落盘是便利功能，失败不影响本次登录。
-    }
-}
-
-void clear_session_file() {
-    std::error_code ec;
-    std::filesystem::remove(session_file_path(), ec);
+    if (!dir.empty()) DeleteFileW((dir/L"session.json").c_str());
 }
 
 // Invalidate even a same-account re-login that happens to reuse a token.
@@ -181,7 +165,7 @@ std::string save_server_url(const std::string& url) {
     if (!station::server_config::save(next)) return "无法保存服务器配置，请检查本机应用数据目录";
     if (next != g_base) {
         reset_login_locked();
-        clear_session_file();
+        discard_legacy_session();
         g_base = std::move(next);
     }
     return {};
@@ -206,9 +190,9 @@ PingResult ping() {
     return ping_result(client.request("GET", "/api/v1/me", {}, {}, nullptr, nullptr, http::Client::Redirects::Reject));
 }
 
-std::string login(const std::string& username, const std::string& password) {
-    std::lock_guard<std::mutex> lock(g_mu);
+static std::string login_locked(const std::string& username, const std::string& password,const std::string& expected_server) {
     if (g_base.empty()) return "请先设置服务器地址";
+    if (!expected_server.empty() && g_base!=expected_server) return "服务器已切换，请重新填写登录信息";
     if (username.empty()) return "请填写账号";
 
     reset_login_locked();
@@ -244,12 +228,25 @@ std::string login(const std::string& username, const std::string& password) {
     }
     if (g_user.empty()) g_user = username;
     g_last_error.clear();
-    save_session_locked();
+    return {};
+}
+
+std::string login(const std::string& username, const std::string& password,const std::string& expected_server) {
+    std::lock_guard lock(g_mu);
+    return login_locked(username,password,expected_server);
+}
+
+std::string login(const station::login_memory::Form& form,std::string& warning) {
+    std::lock_guard lock(g_mu);
+    if (form.server.empty()) return "请先设置服务器地址";
+    auto error=login_locked(form.account,form.password,form.server);
+    if (!error.empty()) return error;
+    if (!form.save(g_user,g_token)) warning="已登录，但无法保存登录选项，请检查本机应用数据目录";
     return {};
 }
 
 std::string submit_account(AccountAction action, const std::string& username,
-                           const std::string& code, const std::string& password) {
+                           const std::string& code, const std::string& password, std::string* warning) {
     const bool signup = action == AccountAction::Register;
     const auto length = [](const std::string& text) {
         return std::count_if(text.begin(), text.end(), [](unsigned char c) { return (c & 0xc0) != 0x80; });
@@ -267,7 +264,11 @@ std::string submit_account(AccountAction action, const std::string& username,
                                     body.dump(), {http::Header{"Content-Type", "application/json"}},
                                     nullptr, nullptr, http::Client::Redirects::Reject);
     if (!res.transport_ok()) return "网络失败：" + res.error;
-    if (res.status >= 200 && res.status < 300) return {};
+    if (res.status >= 200 && res.status < 300) {
+        if (!signup && !station::login_memory::forget_password(client.base_url(),username) && warning)
+            *warning="密码已重置，但未能清除本机保存的旧密码";
+        return {};
+    }
     if (res.status == 429) return "操作太频繁，请稍后再试";
     const auto message = error_message(res.body);
     return message.empty() ? "提交失败，HTTP " + std::to_string(res.status) : message;
@@ -276,10 +277,11 @@ std::string submit_account(AccountAction action, const std::string& username,
 std::string logout() {
     std::lock_guard<std::mutex> lock(g_mu);
     if (!g_token.empty()) {
+        station::login_memory::forget_session(g_base,g_token);
         (void)call_locked("POST", "/api/v1/logout", "{}", {http::Header{"Content-Type", "application/json"}});
     }
     reset_login_locked();
-    clear_session_file();
+    discard_legacy_session();
     return {};
 }
 
@@ -295,36 +297,22 @@ std::string current_user() {
 
 RestoredSession restore_session() {
     std::lock_guard<std::mutex> lock(g_mu);
-    try {
-        const auto path = session_file_path();
-        if (!std::filesystem::exists(path)) return {};
-        std::ifstream in(path, std::ios::binary);
-        json j;
-        in >> j;
-        // Only an explicitly configured server may receive its own saved token.
-        if (g_base.empty() || j.value("base", std::string{}) != g_base) return {};
-        auto token = j.value("token", std::string());
-        auto user = j.value("user", std::string());
-        if (token.empty() || user.empty()) return {};
-        reset_login_locked();
-        g_token = std::move(token);
-        g_user = std::move(user);
-    } catch (const std::exception&) {
-        return {};
+    discard_legacy_session();
+    auto saved=station::login_memory::saved_session(g_base);
+    if (saved.token.empty() || saved.user.empty()) return {};
+    reset_login_locked();
+    // A revoked or expired session requires an interactive login. Never
+    // silently POST a password or replace an administrator's newer session.
+    auto res=call_locked("GET","/api/v1/me",{},{{"Authorization","Bearer "+saved.token}});
+    if (!res.transport_ok() || (res.status!=200 && res.status!=401 && res.status!=403))
+        return {{},ping_result(res).online};
+    const auto me=json::parse(res.body,nullptr,false);
+    if (res.status!=200 || !me.is_object() || !me.contains("username") || me["username"]!=saved.user) {
+        station::login_memory::forget_session(g_base,saved.token);
+        return {{},true,true};
     }
-
-    auto res = call_locked("GET", "/api/v1/me");
-    if (!res.transport_ok() || res.status != 200) {
-        g_token.clear();
-        g_user.clear();
-        g_logged_in = false;
-        return {{}, ping_result(res).online};
-    }
-    try {
-        auto j = json::parse(res.body);
-        if (j.contains("username") && j["username"].is_string()) g_user = j["username"].get<std::string>();
-    } catch (const std::exception&) {
-    }
+    g_user=std::move(saved.user);
+    g_token=std::move(saved.token);
     g_logged_in = true;
     return {g_user, true};
 }
@@ -450,6 +438,7 @@ struct Session {
             std::lock_guard lock(g_mu);
             if (!current_locked()) return "登录会话已切换";
             if (response.status == 401) {
+                station::login_memory::forget_session(g_base,g_token);
                 g_logged_in = false;
                 return "登录会话已失效，请重新登录";
             }
@@ -1911,6 +1900,40 @@ std::string preview_image(const FileEntry& file, std::vector<unsigned char>& byt
         return "图片传输不完整";
     bytes.assign(response.body.begin(),response.body.end());
     return {};
+}
+
+std::uint64_t image_session() noexcept {
+    return g_session_generation.load();
+}
+
+std::optional<bool> listed_image(const FileEntry& file, std::uint64_t generation) {
+    std::unique_lock lock(g_mu, std::try_to_lock);
+    if (!lock) return std::nullopt;
+    return generation && generation == g_session_generation && g_logged_in &&
+           !g_token.empty() && listed_locked(file);
+}
+
+std::string download_image(const FileEntry& file, std::uint64_t generation,
+                           const std::filesystem::path& path, std::stop_token cancel) {
+    if (!valid_id(file.id) || !file.risk.empty() || file.type.kind != station::FileKind::Image ||
+        (!file.public_owner.empty() && file.type.preview != station::ServerPreview::Image))
+        return "此图片不支持复制或拖出";
+    if (file.size_bytes <= 0 || file.size_bytes > 32LL * 1024 * 1024) return "图片大小超出限制";
+    Session session;
+    {
+        std::lock_guard lock(g_mu);
+        if (!generation || session.generation != generation || !session.current_locked() || !listed_locked(file))
+            return "文件列表已变化，请刷新后再试";
+    }
+    const auto expected = static_cast<std::uint64_t>(file.size_bytes);
+    const http::Download sink{path, expected, cancel};
+    http::Response response;
+    auto error = session.send(response, "GET", content_path(file), nullptr, &sink);
+    if (!error.empty()) return error;
+    std::error_code ec;
+    if (response.status != 200 || std::filesystem::file_size(path, ec) != expected || ec)
+        return "图片传输不完整";
+    return cancel.stop_requested() ? "已取消" : "";
 }
 
 std::string prepare_music(const FileEntry& file, ::music::Source& source) {

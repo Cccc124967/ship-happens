@@ -51,6 +51,30 @@ import cpp "station_jobs.h"
     }
 }
 
+@View WorkspaceClock {
+    let active: Bool
+    @Event show: (String,Bool) -> Void
+    @Event refresh: () -> Void
+    @State tick: Int = 0
+    @State inbox_tick: Int = 0
+    node {
+        layout(width: 0, height: 0)
+        timer(enabled: active, delay_ms: 150, restart: tick, on_timeout: {
+            ++tick;
+            const auto status=station::home_drag::image_notice();
+            if (!status.message.empty()) show(status.message,status.error);
+        })
+        node {
+            layout(width: 0, height: 0)
+            timer(enabled: active, delay_ms: 60000, restart: inbox_tick, on_timeout: {
+                ++inbox_tick;
+                refresh();
+                station::image_cache::prune();
+            })
+        }
+    }
+}
+
 // Compute caption geometry on the scene boundary. RootPage already owns
 // the account, transfer, viewer and login subscriptions.
 @View DesktopScene {
@@ -185,6 +209,7 @@ import cpp "station_jobs.h"
             if (restoring.ready()) {
                 const auto reply = restoring.result();
                 account = reply.user;
+                expired_notice = reply.failed;
                 home = !account.empty();
                 if (home) {
                     mode.begin(); expired_notice=false; data=io.begin(account,window); daylight=light_home(data.prefs.theme); lab::begin_art();
@@ -223,6 +248,8 @@ import cpp "station_jobs.h"
         })
         TransferClock(queue: io.transfers, counts: data.transfer_counts(),
                       changed: { io.sync_transfers(data); })
+        WorkspaceClock(active: home && !signout.active(), show: { (text,failed) => data.announce(text,failed); },
+                       refresh: { io.refresh_inbox(); })
         node {
             layout(width: 0, height: 0)
             timer(enabled: io.active(), delay_ms: 32, restart: work_tick, on_timeout: {
@@ -388,9 +415,10 @@ import cpp "station_jobs.h"
                                               if (probe.active()) recheck_service = true;
                                               else probe = station::test_connection();
                                           },
-                                          on_authenticated: { (name) =>
+                                          on_authenticated: { (name,warning) =>
                                               account = name;
                                               mode.begin(); expired_notice=false; data=io.begin(account,window); daylight=light_home(data.prefs.theme); lab::begin_art();
+                                              if (!warning.empty()) data.announce(warning,true);
                                               station::set_motion(window,!lab::animated());
                                               station::set_viewer_motion_ms(lab::duration(500));
                                               service_online = true;
@@ -436,10 +464,11 @@ import cpp "station_jobs.h"
             }
         }
         WindowPrompts(options: relay_update::PromptOptions{auto_update,close_prompt,data.transfer_count+data.transfer_errors,blur,
-                                    restoring.active() || signout.active() || flying || dismissing || folding_overlay || mode.overlay ||
-                                    data.preview || sheet!=AccountSheet::closed || stage!=lab::stopped || !song.empty() || !pdf.empty() ||
-                                    io.blocked() || relaypdf::picker_active() ? 0 :
-                                    data.modal==lab::preferences ? 1 : data.modal==lab::none && !presented && !mode.open ? 2 : 0},
+                                    home && !restoring.active() && !signout.active() && !flying && !dismissing && !folding_overlay &&
+                                    !mode.overlay && !mode.open && sheet==AccountSheet::closed && song.empty() && pdf.empty() &&
+                                    !io.blocked() && !relaypdf::picker_active() && (data.modal==lab::preferences || data.modal==lab::notices),
+                                    home ? account : std::string{},data.update_notice},
+                      notice_changed: { (v) => data.update_notice=v; },
                       zoom: { (v) => asking=v; }, finish: { (mode,remember) =>
                           if (remember && mode>0) { data.prefs.close_mode=mode; pending.close_mode=mode; }
                           close_choice(mode==2 ? 3 : 0);

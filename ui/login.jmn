@@ -22,10 +22,9 @@ import cpp "station_jobs.h"
     @State dismissing: Bool = false
     let focus_request: Int
     @Event on_check_service: () -> Void
-    @Event on_authenticated: (String) -> Void
+    @Event on_authenticated: (String,String) -> Void
     @Event on_sheet_change: (AccountSheet) -> Void
-    @State account: String = ""
-    @State password: String = ""
+    @State form: station::login_memory::Form = station::login_memory::load(fs_api::base_url())
     @State message: String = ""
     @State result_id: Int = 0
     @State password_focus: Int = 0
@@ -49,8 +48,8 @@ import cpp "station_jobs.h"
                     const auto reply = job.result();
                     job = station::Job{};
                     if (!reply.user.empty()) {
-                        password.clear();
-                        on_authenticated(reply.user);
+                        form.clear_password();
+                        on_authenticated(reply.user,reply.message);
                     } else {
                         ++result_id;
                         message = reply.message.empty() ? "登录失败，请重试" : reply.message;
@@ -58,10 +57,26 @@ import cpp "station_jobs.h"
                     }
                 } else { ++tick; }
             })
-            LoginFields(account: account, password: password, password_focus: focus_request + password_focus,
+            LoginFields(account: form.account, password: form.password, password_focus: focus_request + password_focus,
+                        remember_account: form.remember_account, remember_password: form.remember_password, auto_login: form.auto_login,
                         compact: compact, enabled: !job.active(), checking: checking, online: online,
                         service_detail: service_detail, check_enabled: !checking && !job.active() && !flying && sheet == AccountSheet::closed,
-                        on_account: { (v) => account = v; }, on_password: { (v) => password = v; },
+                        on_account: { (v) => form.edit_account(v); }, on_password: { (v) => form.edit_password(v); },
+                        toggle_account: {
+                            if (!job.active() && !flying && sheet==AccountSheet::closed && !form.toggle_account()) {
+                                ++result_id; message="无法清除已保存的登录信息，请重试";
+                            }
+                        },
+                        toggle_password: {
+                            if (!job.active() && !flying && sheet==AccountSheet::closed && !form.toggle_password()) {
+                                ++result_id; message="无法清除已保存的密码，请重试";
+                            }
+                        },
+                        toggle_auto: {
+                            if (!job.active() && !flying && sheet==AccountSheet::closed && !form.toggle_auto()) {
+                                ++result_id; message="无法清除自动登录记录，请重试";
+                            }
+                        },
                         on_check_service: {
                             if (checking || flying || job.active() || dismissing || sheet != AccountSheet::closed) return;
                             if (fs_api::base_url().empty()) { message.clear(); on_sheet_change(AccountSheet::server); }
@@ -71,7 +86,7 @@ import cpp "station_jobs.h"
                             if (flying || job.active() || dismissing || sheet != AccountSheet::closed) return;
                             message.clear();
                             if (fs_api::base_url().empty()) on_sheet_change(AccountSheet::server);
-                            else job = station::sign_in(account, password);
+                            else job = station::sign_in(form);
                         })
             node {
                 layout(width: .fill, min_height: 40, pad_top: 8)
@@ -108,14 +123,18 @@ import cpp "station_jobs.h"
                               softness: softness, closing: dismissing,
                               present: { on_presented(true); },
                               dismiss: { dismissing = true; on_presented(false); },
-                              initial_name: mode == AccountSheet::recovery ? account : "",
+                              initial_name: mode == AccountSheet::recovery ? form.account : "",
                               on_server_saved: { (changed) =>
-                                  password.clear();
-                                  if (changed) account.clear();
+                                  form.clear_password();
+                                  if (changed) form=station::login_memory::load(fs_api::base_url());
                                   warned = true;
                               },
                               on_close: { (name,saved) =>
-                                  if (!name.empty()) { account = name; password.clear(); }
+                                  if (!name.empty()) {
+                                      form.edit_account(name);
+                                      form.clear_password();
+                                      form.remember_password=form.auto_login=false;
+                                  }
                                   dismissing = false;
                                   on_sheet_change(AccountSheet::closed);
                                   ++password_focus;

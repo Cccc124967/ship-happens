@@ -3,6 +3,7 @@
 #include "glyphs.h"
 #include "preferences.h"
 #include "cleanup_status.h"
+#include "../../src/relay_update.h"
 #include "../../src/relay_motion.h"
 #include "file_type.h"
 #include "categories.h"
@@ -55,7 +56,7 @@ enum Action { mode, turn_page, open, star, upload, download, share, erase, reset
               scan_cleanup, run_cleanup, stop_cleanup, leave_cleanup, edit_tag, tag_saved, tag_order, tag_scrolled, untag,
               ask_move, move_here, browse_folder, folder_details,
               enter_folder, folder_up, choose_retention, rename_tag, ask_delete_tag, switch_space, select_publisher,
-              publish_anonymously, publish_named, withdraw_public, send_clip };
+              publish_anonymously, publish_named, withdraw_public, send_clip, copy_image };
 
 inline Panel tag_panel(int action) {
     switch (action) {
@@ -114,6 +115,14 @@ inline bool public_item(int id) {
     return false;
 #endif
 }
+inline auto image_source(int id) {
+#if RELAY_PRODUCTION && !defined(RELAY_ORGANIZER_DEMO)
+    const auto& item=file(id);
+    return item.type.kind==station::FileKind::Image && item.remote.risk.empty() ? &item.remote : nullptr;
+#else
+    return nullptr;
+#endif
+}
 inline bool preview_allowed(int id) {
 #if RELAY_PRODUCTION
     return file(id).remote.risk.empty();
@@ -162,6 +171,7 @@ struct Library {
     int quick_return = -1; // One-shot focus request for a virtual row.
     int upload_folder = root_dir;
     bool unread = !production;
+    relay_update::Notice update_notice;
     int quota_epoch = 0;
     bool loading = false, syncing = false, list_failed = false;
     int transfer_count = 0, transfer_running = 0, transfer_paused = 0, transfer_errors = 0;

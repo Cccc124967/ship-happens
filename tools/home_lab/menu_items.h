@@ -37,6 +37,8 @@ inline MenuItems file_commands(const Library& data, const MenuTarget& menu, bool
         if (data.drag_count(menu.id)>1)
             return {{download,"下载所选",glyph_down(daylight),!busy,3}};
         MenuItems commands{{download,"下载文件",glyph_down(daylight),!busy,3}};
+        if (image_source(menu.id))
+            commands.push_back({copy_image,"复制图片",glyph_copy(daylight),!busy,-2,10,1.17f});
         if (data.withdrawal_slot(menu.id)>=0)
             commands.push_back({withdraw_public,"收回公开",glyph_back(daylight),!busy && !data.syncing});
         commands.push_back({info,"文件详情",glyph_details(daylight),true,0,0,1.24f});
@@ -78,6 +80,8 @@ inline MenuItems file_commands(const Library& data, const MenuTarget& menu, bool
                 MenuItem{publish,"公开发布",glyph_world(daylight),ready,0,-18});
     }
     if (tagged) commands.insert(commands.end()-1,MenuItem{untag,"移出标签",glyph_back(daylight),!busy});
+    if (image_source(menu.id))
+        commands.insert(commands.begin()+1,MenuItem{copy_image,"复制图片",glyph_copy(daylight),!busy,-2,10,1.17f});
     return commands;
 }
 

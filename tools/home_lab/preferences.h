@@ -124,7 +124,7 @@ struct PasswordReset {
         if (!ready()) return false;
         const auto reply = job.result();
         job = {};
-        if (reply.failed || !reply.message.empty()) {
+        if (reply.failed) {
             error = reply.message.empty() ? "更换密码失败，请重试" : reply.message;
             return false;
         }
